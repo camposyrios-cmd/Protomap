@@ -1,0 +1,2786 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mapa de Rumores Electorales 2026 · Colombiacheck & RedCheq</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- D3.js v7 para mapa coroplético y georreferenciación exacta en Colombia -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <!-- TopoJSON Client para decodificar cartografía municipal oficial de Colombia (DANE) -->
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+
+  <!-- Tipografías Google Fonts:
+       - Fraunces: serifa editorial moderna-retro afín a PinkSunset para titulares
+       - Barlow Condensed: condensada para la marca Colombiacheck
+       - Plus Jakarta Sans: interfaz limpia y de alta legibilidad en móvil -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cc: {
+              cyan: '#67D3DE',
+              cyanDark: '#0F8896',
+              cyanSoft: '#E6F8FA',
+              purple: '#8F73D1',
+              purpleDark: '#694BB3',
+              purpleDeep: '#2A1D4A',
+              purpleSoft: '#F3EFFC',
+              ink: '#1C172B',
+              muted: '#665E7A',
+              paper: '#FAF9FC',
+              line: '#E8E3F2',
+            },
+            verdict: {
+              falso: '#D92D4B',
+              cuestionable: '#D97706',
+              multiple: '#7C5DC7',
+              explicador: '#0F8896',
+              pistas: '#4F5B73',
+            }
+          },
+          fontFamily: {
+            /* Cuando subas este prototipo a tu servidor, descomenta el @font-face de PinkSunset
+               en el bloque <style> y los titulares usarán automáticamente PinkSunset. */
+            display: ['"PinkSunset"', '"Fraunces"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            brand: ['"Barlow Condensed"', 'sans-serif'],
+          },
+          boxShadow: {
+            card: '0 2px 10px -2px rgba(42, 29, 74, 0.06), 0 1px 3px rgba(42, 29, 74, 0.04)',
+            cardHover: '0 14px 30px -10px rgba(105, 75, 179, 0.18), 0 4px 10px -4px rgba(42, 29, 74, 0.08)',
+            panel: '0 10px 30px -12px rgba(42, 29, 74, 0.10)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* =========================================================================
+       HOOK PARA TU TIPOGRAFÍA LOCAL "PinkSunset" (subida en tu ZIP)
+       Cuando alojes el proyecto junto a la carpeta /PinkSunset/Web-TT/,
+       solo descomenta las dos reglas @font-face siguientes:
+    ========================================================================= */
+    /*
+    @font-face {
+      font-family: 'PinkSunset';
+      src: url('./PinkSunset/Web-TT/PinkSunset-Regular.woff2') format('woff2'),
+           url('./PinkSunset/Web-TT/PinkSunset-Regular.woff') format('woff');
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'PinkSunset';
+      src: url('./PinkSunset/Web-TT/PinkSunset-Italic.woff2') format('woff2'),
+           url('./PinkSunset/Web-TT/PinkSunset-Italic.woff') format('woff');
+      font-weight: 400 700;
+      font-style: italic;
+      font-display: swap;
+    }
+    */
+
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background-color: #FAF9FC;
+      color: #1C172B;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Estilos del mapa interactivo D3 */
+    .dept-path {
+      transition: fill 220ms ease, fill-opacity 300ms ease, stroke 220ms ease, filter 220ms ease;
+      cursor: pointer;
+    }
+    .dept-path:hover {
+      filter: brightness(0.95);
+    }
+    .dept-path.is-selected {
+      filter: drop-shadow(0 3px 8px rgba(42, 29, 74, 0.22));
+    }
+    .dept-path.is-dimmed {
+      fill-opacity: 0.30;
+    }
+    .dept-path.is-muni-dimmed {
+      fill-opacity: 0.20;
+    }
+
+    /* Cartografía del municipio seleccionado (visible únicamente durante el close-up municipal) */
+    @keyframes muniReveal {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .muni-boundary-path {
+      animation: muniReveal 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      filter: drop-shadow(0 2px 6px rgba(15, 136, 150, 0.28));
+      cursor: pointer;
+    }
+
+    /* Retícula giratoria suave en el close-up municipal */
+    @keyframes reticleSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .muni-reticle {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: reticleSpin 26s linear infinite;
+    }
+
+    /* Pulsación sutil en pines municipales exactos */
+    @keyframes pinPulse {
+      0% { transform: scale(1); opacity: 0.7; }
+      70% { transform: scale(2.15); opacity: 0; }
+      100% { transform: scale(2.15); opacity: 0; }
+    }
+    .pin-pulse {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pinPulse 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+
+    /* Scrollbar sutil para el listado editorial en escritorio */
+    .editorial-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .editorial-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .editorial-scroll::-webkit-scrollbar-thumb {
+      background: #DCD5EE;
+      border-radius: 9999px;
+    }
+    .editorial-scroll::-webkit-scrollbar-thumb:hover {
+      background: #B9AAE2;
+    }
+
+    /* Animaciones suaves de modales y toasts */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-fade-up {
+      animation: fadeUp 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen md:h-dvh md:overflow-hidden flex flex-col selection:bg-cc-cyan/30 selection:text-cc-purpleDeep">
+
+  <!-- =====================================================================
+       1. BARRA SUPERIOR COMPACTA (Logo + Título + KPIs + CTAs en 1 franja)
+  ===================================================================== -->
+  <header class="shrink-0 z-30 bg-white/95 backdrop-blur-md border-b border-cc-line">
+    <div class="max-w-[1440px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2 sm:gap-3">
+
+      <!-- Logo Colombiacheck + Título compacto del mapa -->
+      <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+        <a href="#inicio" id="brandHomeBtn" class="flex items-center gap-1.5 group shrink-0" aria-label="Inicio Mapa de Rumores Colombiacheck">
+          <div class="flex flex-col leading-none">
+            <div class="font-brand font-extrabold text-xl sm:text-[24px] tracking-tight flex items-center">
+              <span class="text-cc-cyan">COLOMBIA</span><span class="text-cc-purple">CHECK</span>
+            </div>
+            <span class="text-[9px] text-cc-muted/80 tracking-wide text-right -mt-0.5 font-medium">
+              - No coma cuento -
+            </span>
+          </div>
+          <!-- Ícono de chulo/cinta morada del logo -->
+          <svg class="w-7 h-7 shrink-0 transition-transform duration-200 group-hover:scale-105" viewBox="0 0 64 58" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M9 22C21 10.5 39 3.5 57.5 4.2C60.2 4.3 61.5 7.4 59.6 9.3C46.5 22.1 36.2 35.8 29.2 52.2C28.3 54.3 25.4 54.4 24.2 52.5C19.6 45 14.3 39.2 7.8 34.4C5.8 32.9 5.9 29.9 7.8 28.4L12.2 25.1" stroke="#8F73D1" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M5.5 23.2C18.8 10.8 37.5 3 57.8 4.1C60.8 4.3 62 8 59.8 10.1C48.1 21.1 39.2 33.4 31.8 47.6L25.4 40.3C32.4 29.8 41.3 19.6 53.1 10.7C39.2 13.5 26.8 21.1 17.5 31.4L5.5 23.2Z" fill="#8F73D1"/>
+          </svg>
+        </a>
+
+        <div class="hidden sm:block h-7 w-px bg-cc-line shrink-0"></div>
+
+        <div class="hidden sm:flex flex-col min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="font-display text-base lg:text-lg font-bold text-cc-purpleDeep leading-tight truncate">
+              Mapa de rumores electorales 2026
+            </h1>
+            <span class="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cc-purpleSoft text-cc-purpleDark text-[10px] font-bold border border-cc-purple/20 shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-cc-cyan animate-pulse"></span>
+              RedCheq
+            </span>
+          </div>
+          <p class="hidden lg:block text-[11px] text-cc-muted truncate">
+            Desinformación, <em class="font-display italic text-cc-ink">deepfakes</em> y narrativas verificadas en Colombia
+          </p>
+        </div>
+      </div>
+
+      <!-- KPIs compactos integrados + Acciones principales -->
+      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <!-- Resumen cuantitativo en píldora (sin consumir altura vertical) -->
+        <div class="hidden lg:flex items-center gap-2.5 px-3 py-1 rounded-xl bg-cc-paper border border-cc-line text-[11px]">
+          <span class="flex items-center gap-1 font-semibold text-cc-muted">
+            <strong id="kpiTotal" class="font-display text-sm font-bold text-cc-purpleDeep">15</strong> piezas
+          </span>
+          <span class="text-cc-line">·</span>
+          <span class="flex items-center gap-1 font-semibold text-cc-muted">
+            <strong id="kpiDepts" class="font-display text-sm font-bold text-cc-purple">8</strong> dptos
+          </span>
+          <span class="text-cc-line">·</span>
+          <span class="flex items-center gap-1 font-semibold text-cc-muted">
+            <strong id="kpiMunis" class="font-display text-sm font-bold text-cc-cyanDark">5</strong> municipios
+          </span>
+        </div>
+
+        <button id="openEmbedBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-cc-line bg-white hover:bg-cc-purpleSoft/60 text-cc-ink text-xs font-semibold transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-cc-purpleDark" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
+          </svg>
+          <span class="hidden sm:inline">Embeber</span>
+        </button>
+
+        <button id="openSubmitBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl bg-cc-purpleDeep hover:bg-cc-purpleDark text-white text-xs font-bold shadow-sm transition cursor-pointer">
+          <svg class="w-3.5 h-3.5 text-cc-cyan" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          <span>Enviar rumor</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =====================================================================
+       2. ESPACIO DE TRABAJO EN PANTALLA COMPLETA (SIN SCROLL GENERAL)
+          Izquierda: Mapa interactivo con close-up | Derecha: Listado con scroll propio
+  ===================================================================== -->
+  <main id="inicio" class="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-3 sm:px-5 py-3 flex flex-col">
+    <div class="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3.5">
+
+      <!-- ---------------------------------------------------------------
+           COLUMNA IZQUIERDA: SELECTOR + MAPA INTERACTIVO D3 + CLOSE-UP + LEYENDA
+      --------------------------------------------------------------- -->
+      <section class="md:col-span-5 flex flex-col min-h-0">
+        <div class="flex-1 min-h-0 bg-white rounded-2xl border border-cc-line shadow-panel p-3 sm:p-3.5 flex flex-col gap-2.5 relative">
+
+          <!-- Barra superior del mapa: Selector de territorio + Botón de metodología -->
+          <div class="shrink-0 flex items-center justify-between gap-2">
+            <div class="relative flex-1">
+              <label for="territorySelect" class="sr-only">Explorar territorio</label>
+              <select id="territorySelect"
+                class="w-full appearance-none rounded-xl border border-cc-line bg-cc-paper pl-3 pr-8 py-1.5 text-xs sm:text-sm font-semibold text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple transition cursor-pointer">
+                <!-- Se puebla dinámicamente desde JS (país, departamentos y municipios) -->
+              </select>
+              <svg class="w-4 h-4 text-cc-muted pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+              </svg>
+            </div>
+
+            <!-- Botón discreto para consultar metodología cartográfica sin ocupar espacio -->
+            <div class="relative shrink-0">
+              <button id="methodToggleBtn" type="button" title="¿Cómo geolocalizamos los rumores?" aria-expanded="false"
+                class="w-8 h-8 rounded-xl border border-cc-line bg-cc-paper hover:bg-cc-purpleSoft text-cc-purpleDark flex items-center justify-center transition cursor-pointer">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+              </button>
+
+              <!-- Popover flotante de metodología -->
+              <div id="methodPopover"
+                class="hidden absolute right-0 top-10 z-40 w-72 sm:w-80 bg-white rounded-2xl border border-cc-line shadow-xl p-3.5 text-xs text-cc-muted leading-relaxed animate-fade-up">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <span class="font-bold text-cc-purpleDeep">Precisión geográfica · RedCheq</span>
+                  <button id="methodCloseBtn" type="button" class="text-cc-muted hover:text-cc-ink cursor-pointer" aria-label="Cerrar nota">✕</button>
+                </div>
+                <p>
+                  Haz clic en un <strong>departamento</strong> para hacer <em>close-up</em> regional, o en un <strong>pin turquesa</strong> para acercarte al <strong>municipio exacto</strong> (Medellín, Cartagena, San Sebastián, Ibagué o Guachucal). Los rumores transversales se agrupan en <strong>Alcance nacional</strong>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Contenedor del mapa SVG fluido que se adapta exactamente al alto de pantalla -->
+          <div id="mapWrapper" class="flex-1 min-h-[360px] md:min-h-0 relative w-full rounded-xl bg-gradient-to-b from-[#F4F8FA] to-[#F6F2FC] border border-cc-line/70 overflow-hidden select-none">
+
+            <!-- Estado de carga del GeoJSON -->
+            <div id="mapLoader" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-cc-muted z-10 bg-cc-paper/85 backdrop-blur-sm">
+              <div class="w-7 h-7 rounded-full border-[3px] border-cc-purple/25 border-t-cc-purple animate-spin"></div>
+              <span class="text-xs font-semibold">Cargando cartografía de Colombia...</span>
+            </div>
+
+            <!-- SVG renderizado y animado por D3 -->
+            <svg id="colombiaMapSvg" class="w-full h-full block" role="img" aria-label="Mapa interactivo de rumores electorales en Colombia 2026"></svg>
+
+            <!-- HUD flotante de Close-Up estilo Factchequeado (breadcrumbs + acceso a municipios del dpto) -->
+            <div id="closeupHud" class="hidden absolute top-2.5 left-2.5 right-24 z-20 flex flex-col items-start gap-1.5 pointer-events-none">
+              <!-- Poblado dinámicamente al hacer close-up en departamento o municipio -->
+            </div>
+
+            <!-- Botón flotante para volver a vista completa de Colombia -->
+            <button id="mapResetBtn" type="button"
+              class="hidden absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-cc-purpleDeep hover:text-white text-cc-purpleDeep text-[11px] font-bold shadow-card border border-cc-line transition cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>
+              </svg>
+              Todo el país
+            </button>
+
+            <!-- Tooltip flotante dinámico al pasar sobre departamento o municipio -->
+            <div id="mapTooltip"
+              class="pointer-events-none opacity-0 transition-opacity duration-150 absolute z-30 max-w-[230px] rounded-xl bg-cc-purpleDeep/95 text-white px-3 py-2 text-xs shadow-lg border border-white/10">
+            </div>
+
+            <!-- Recuadro de precisión cartográfica (bottom-left) -->
+            <div class="absolute bottom-2 left-2 z-10 flex flex-wrap items-center gap-2 bg-white/92 backdrop-blur px-2.5 py-1 rounded-lg border border-cc-line text-[10px] font-semibold text-cc-muted">
+              <span class="inline-flex items-center gap-1">
+                <span class="w-2.5 h-2.5 rounded-full bg-cc-cyanDark ring-2 ring-cc-cyan/50"></span>
+                Municipio exacto
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="w-2.5 h-2.5 rounded-full bg-white border-2 border-cc-purpleDark"></span>
+                Departamental
+              </span>
+            </div>
+          </div>
+
+          <!-- Pie compacto del mapa: escala coroplética + botón Alcance nacional -->
+          <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-cc-line/80">
+            <div class="flex items-center gap-2 text-[10px] sm:text-[11px] font-semibold text-cc-ink">
+              <span class="text-cc-muted font-bold">Rumores:</span>
+              <span class="inline-flex items-center gap-1">
+                <span class="w-3 h-3 rounded bg-[#EAE7F2] border border-[#DBD5E9]"></span> 0
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="w-3 h-3 rounded bg-[#C8B9EE]"></span> 1
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="w-3 h-3 rounded bg-[#8F73D1]"></span> 2+
+              </span>
+            </div>
+
+            <!-- Botón de acceso directo a rumores de alcance nacional -->
+            <button id="nationalPillBtn" type="button"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-cc-cyan/60 bg-cc-cyanSoft/70 hover:bg-cc-cyanSoft text-cc-purpleDeep text-[11px] font-bold transition cursor-pointer">
+              <span class="w-2 h-2 rounded-full bg-cc-cyanDark"></span>
+              <span>Alcance nacional</span>
+              <span id="nationalCountBadge" class="px-1.5 py-0.2 rounded-md bg-white text-cc-cyanDark text-[10px] font-extrabold border border-cc-cyan/40">6</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------------
+           COLUMNA DERECHA: FILTROS FIJOS + LISTADO CON SCROLL PROPIO
+      --------------------------------------------------------------- -->
+      <section class="md:col-span-7 flex flex-col min-h-0 gap-2.5">
+
+        <!-- Panel compacto de filtros (fijo arriba del listado) -->
+        <div class="shrink-0 bg-white rounded-2xl border border-cc-line shadow-card p-3">
+          <div class="relative">
+            <svg class="w-4 h-4 text-cc-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+            </svg>
+            <input id="searchInput" type="search"
+              placeholder="Buscar por candidato, municipio, medio aliado o tema (IA, voto fusil, Cepeda, Valencia)..."
+              class="w-full rounded-xl border border-cc-line bg-cc-paper pl-9 pr-3.5 py-1.5 text-xs sm:text-sm text-cc-ink placeholder:text-cc-muted/75 focus:outline-none focus:ring-2 focus:ring-cc-purple/35 focus:border-cc-purple transition" />
+          </div>
+
+          <!-- Chips de calificación / tipo -->
+          <div id="verdictFilters" class="mt-2 flex flex-wrap items-center gap-1.5">
+            <!-- Se renderizan desde JS para mostrar contadores en vivo -->
+          </div>
+        </div>
+
+        <!-- Barra de estado del filtro activo -->
+        <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-1">
+          <div class="flex items-center gap-2 flex-wrap min-w-0">
+            <h2 id="feedHeading" class="font-display text-lg sm:text-xl font-bold text-cc-purpleDeep truncate">
+              Todo el país
+            </h2>
+            <span id="feedCounter" class="px-2 py-0.5 rounded-full bg-cc-purpleSoft text-cc-purpleDark text-[11px] font-extrabold border border-cc-purple/20 shrink-0">
+              15 piezas
+            </span>
+            <span id="feedScopeHint" class="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-cc-cyanDark"></span>
+          </div>
+
+          <button id="clearAllFiltersBtn" type="button"
+            class="hidden text-xs font-bold text-cc-cyanDark hover:text-cc-purpleDeep underline underline-offset-2 cursor-pointer shrink-0">
+            Limpiar filtros
+          </button>
+        </div>
+
+        <!-- Contenedor con SCROLL PARTICULAR únicamente para las tarjetas de chequeos -->
+        <div id="feedScrollContainer" class="flex-1 min-h-0 overflow-y-auto editorial-scroll pr-1 space-y-2.5 pb-2">
+          <div id="rumorsList" class="flex flex-col gap-2.5">
+            <!-- Renderizado dinámicamente -->
+          </div>
+
+          <!-- Estado vacío cuando no hay coincidencias -->
+          <div id="emptyState" class="hidden bg-white rounded-2xl border border-dashed border-cc-purple/35 p-6 text-center">
+            <div class="w-10 h-10 rounded-xl bg-cc-purpleSoft text-cc-purpleDark mx-auto flex items-center justify-center mb-2.5">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+            </div>
+            <h3 class="font-display text-base font-bold text-cc-purpleDeep">No hay rumores registrados con ese filtro</h3>
+            <p class="text-xs text-cc-muted mt-1 max-w-md mx-auto">
+              ¿Viste un mensaje dudoso circulando en este territorio? Repórtalo para que el equipo de Colombiacheck y RedCheq lo investigue.
+            </p>
+            <div class="mt-3.5 flex flex-wrap justify-center gap-2">
+              <button id="emptyResetBtn" type="button" class="px-3.5 py-1.5 rounded-xl border border-cc-line bg-white hover:bg-cc-paper text-xs font-bold text-cc-ink cursor-pointer">
+                Ver todo el país
+              </button>
+              <button id="emptyReportBtn" type="button" class="px-3.5 py-1.5 rounded-xl bg-cc-purpleDeep hover:bg-cc-purpleDark text-xs font-bold text-white cursor-pointer">
+                Enviar rumor de esta zona
+              </button>
+            </div>
+          </div>
+
+          <!-- Créditos discretos de la red aliada al final del listado scrollable -->
+          <div class="pt-2 pb-1 px-1 text-[10px] text-cc-muted/85 flex flex-wrap items-center justify-between gap-1 border-t border-cc-line/60">
+            <span><strong class="text-cc-purpleDeep">RedCheq · Colombiacheck 2026:</strong> El Armadillo, La Contratopedia Caribe, El Cuarto Mosquetero, Metropolitano y Economía para la Pipol.</span>
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- =====================================================================
+       MODAL A: FICHA DE LECTURA RÁPIDA DE UN RUMOR
+  ===================================================================== -->
+  <div id="detailModal" class="hidden fixed inset-0 z-50 bg-cc-purpleDeep/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="animate-fade-up relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-cc-line overflow-hidden my-auto">
+      <button id="closeDetailBtn" type="button" aria-label="Cerrar detalle"
+        class="absolute top-3.5 right-3.5 z-10 w-9 h-9 rounded-full bg-white/95 hover:bg-cc-purpleDeep hover:text-white text-cc-ink flex items-center justify-center shadow-md border border-cc-line transition cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+
+      <div id="detailContent"></div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL B: FORMULARIO "ENVIAR RUMOR" (Flujo ciudadano tipo Factchequeado)
+  ===================================================================== -->
+  <div id="submitModal" class="hidden fixed inset-0 z-50 bg-cc-purpleDeep/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="submitModalTitle">
+    <div class="animate-fade-up relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-cc-line p-5 sm:p-6 my-auto">
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cc-cyanDark">
+            <span class="w-2 h-2 rounded-full bg-cc-cyan"></span>
+            Monitoreo ciudadano · RedCheq
+          </span>
+          <h3 id="submitModalTitle" class="font-display text-2xl font-bold text-cc-purpleDeep mt-0.5">
+            Enviar un rumor electoral
+          </h3>
+        </div>
+        <button id="closeSubmitBtn" type="button" aria-label="Cerrar formulario"
+          class="w-8 h-8 rounded-full bg-cc-paper hover:bg-cc-line text-cc-ink flex items-center justify-center transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="rumorForm" class="space-y-3.5">
+        <div>
+          <label for="formClaim" class="block text-xs font-bold text-cc-ink mb-1">¿Qué afirmación, cadena o video te genera dudas? *</label>
+          <textarea id="formClaim" rows="3" required
+            placeholder="Ej. En un grupo de WhatsApp en Cali dicen que cambiaron el puesto de votación..."
+            class="w-full rounded-xl border border-cc-line bg-cc-paper px-3.5 py-2.5 text-sm text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="formDept" class="block text-xs font-bold text-cc-ink mb-1">Departamento *</label>
+            <select id="formDept" required
+              class="w-full rounded-xl border border-cc-line bg-cc-paper px-3 py-2.5 text-sm text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple">
+              <!-- Se llena dinámicamente -->
+            </select>
+          </div>
+          <div>
+            <label for="formMuni" class="block text-xs font-bold text-cc-ink mb-1">Municipio (opcional)</label>
+            <input id="formMuni" type="text" placeholder="Ej. Medellín, Cali, Pasto..."
+              class="w-full rounded-xl border border-cc-line bg-cc-paper px-3.5 py-2.5 text-sm text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="formLink" class="block text-xs font-bold text-cc-ink mb-1">Enlace o red donde circula</label>
+            <input id="formLink" type="text" placeholder="WhatsApp, TikTok, X o URL..."
+              class="w-full rounded-xl border border-cc-line bg-cc-paper px-3.5 py-2.5 text-sm text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple" />
+          </div>
+          <div>
+            <label for="formEmail" class="block text-xs font-bold text-cc-ink mb-1">Tu correo (opcional)</label>
+            <input id="formEmail" type="email" placeholder="Para avisarte al verificarlo"
+              class="w-full rounded-xl border border-cc-line bg-cc-paper px-3.5 py-2.5 text-sm text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40 focus:border-cc-purple" />
+          </div>
+        </div>
+
+        <!-- Toggle de demostración para probar el estado "Buscando pistas" en el mapa -->
+        <label class="flex items-start gap-2.5 p-3 rounded-xl bg-cc-purpleSoft/70 border border-cc-purple/20 cursor-pointer">
+          <input id="formPreviewLive" type="checkbox" checked class="mt-0.5 rounded accent-cc-purpleDark" />
+          <span class="text-xs text-cc-purpleDeep leading-snug">
+            <strong>Modo prototipo:</strong> añadir inmediatamente como etiqueta <em>“Buscando pistas”</em> en esta sesión para probar cómo aparece en el mapa (en producción entraría primero a cola privada de moderación).
+          </span>
+        </label>
+
+        <div class="pt-1 flex items-center justify-end gap-2">
+          <button type="button" id="cancelSubmitBtn" class="px-4 py-2.5 rounded-xl border border-cc-line text-xs sm:text-sm font-bold text-cc-muted hover:text-cc-ink cursor-pointer">
+            Cancelar
+          </button>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-cc-purpleDeep hover:bg-cc-purpleDark text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+            Enviar al equipo
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL C: COMPARTIR Y EMBEBER PARA MEDIOS ALIADOS REDCHEQ
+  ===================================================================== -->
+  <div id="embedModal" class="hidden fixed inset-0 z-50 bg-cc-purpleDeep/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="embedModalTitle">
+    <div class="animate-fade-up relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-cc-line p-5 sm:p-6 my-auto">
+      <div class="flex items-start justify-between gap-3 mb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-cc-purpleDark">Red de medios aliados RedCheq</span>
+          <h3 id="embedModalTitle" class="font-display text-2xl font-bold text-cc-purpleDeep mt-0.5">
+            Incrustar este mapa en tu medio
+          </h3>
+        </div>
+        <button id="closeEmbedBtn" type="button" aria-label="Cerrar diálogo de embebido"
+          class="w-8 h-8 rounded-full bg-cc-paper hover:bg-cc-line text-cc-ink flex items-center justify-center transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <p class="text-xs sm:text-sm text-cc-muted leading-relaxed mb-4">
+        Al igual que el modelo de distribución de Factchequeado, cualquier medio aliado puede insertar el mapa completo o pre-filtrado para su departamento usando parámetros en la URL.
+      </p>
+
+      <div class="mb-3">
+        <label for="embedScopeSelect" class="block text-xs font-bold text-cc-ink mb-1">Versión a incrustar</label>
+        <select id="embedScopeSelect"
+          class="w-full rounded-xl border border-cc-line bg-cc-paper px-3 py-2 text-sm font-semibold text-cc-ink focus:outline-none focus:ring-2 focus:ring-cc-purple/40">
+        </select>
+      </div>
+
+      <div class="relative">
+        <textarea id="embedCodeBox" readonly rows="4"
+          class="w-full rounded-xl border border-cc-line bg-cc-purpleDeep text-cc-cyanSoft font-mono text-xs p-3.5 leading-relaxed focus:outline-none"></textarea>
+      </div>
+
+      <div class="mt-4 flex items-center justify-between gap-2">
+        <span class="text-[11px] text-cc-muted">Licencia abierta con crédito a Colombiacheck / RedCheq</span>
+        <button id="copyEmbedBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cc-cyan text-cc-purpleDeep hover:brightness-95 text-xs sm:text-sm font-extrabold transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+          </svg>
+          Copiar código
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast de notificaciones (sin alert()) -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 right-5 z-50 opacity-0 translate-y-3 transition-all duration-200 bg-cc-purpleDeep text-white px-4 py-3 rounded-2xl shadow-xl border border-cc-cyan/30 text-xs sm:text-sm font-semibold flex items-center gap-2 max-w-sm">
+    <span class="w-2.5 h-2.5 rounded-full bg-cc-cyan shrink-0"></span>
+    <span id="toastText"></span>
+  </div>
+
+  <!-- =====================================================================
+       5. LÓGICA DE DATOS, CARTOGRAFÍA D3 Y FILTROS INTERACTIVOS
+  ===================================================================== -->
+  <script>
+    /* =========================================================================
+       CATÁLOGOS EDITORIALES, GEOGRÁFICOS Y ESTADO GLOBAL
+    ========================================================================= */
+    const VERDICT_META = {
+      'Falso': {
+        label: 'Falso',
+        dot: '#D92D4B',
+        bg: 'bg-[#FDECEF]',
+        text: 'text-[#B4233C]',
+        border: 'border-[#F7C2CC]',
+        pillActive: 'bg-[#D92D4B] text-white border-[#D92D4B]'
+      },
+      'Cuestionable': {
+        label: 'Cuestionable',
+        dot: '#D97706',
+        bg: 'bg-[#FEF5E7]',
+        text: 'text-[#B45309]',
+        border: 'border-[#F8D8A8]',
+        pillActive: 'bg-[#D97706] text-white border-[#D97706]'
+      },
+      'Chequeo Múltiple': {
+        label: 'Chequeo Múltiple',
+        dot: '#7C5DC7',
+        bg: 'bg-[#F3EFFC]',
+        text: 'text-[#5B3EA6]',
+        border: 'border-[#D8CBF5]',
+        pillActive: 'bg-[#7C5DC7] text-white border-[#7C5DC7]'
+      },
+      'Explicador': {
+        label: 'Explicador',
+        dot: '#0F8896',
+        bg: 'bg-[#E6F8FA]',
+        text: 'text-[#0B6B76]',
+        border: 'border-[#ADE8EE]',
+        pillActive: 'bg-[#0F8896] text-white border-[#0F8896]'
+      },
+      'Buscando pistas': {
+        label: 'Buscando pistas',
+        dot: '#4F5B73',
+        bg: 'bg-[#EEF1F6]',
+        text: 'text-[#394357]',
+        border: 'border-[#CFD6E3]',
+        pillActive: 'bg-[#4F5B73] text-white border-[#4F5B73]'
+      }
+    };
+
+    const COLOMBIA_DEPARTMENTS = [
+      { code: '91', name: 'Amazonas', coords: [-71.50, -1.55] },
+      { code: '05', name: 'Antioquia', coords: [-75.58, 7.00] },
+      { code: '81', name: 'Arauca', coords: [-70.95, 6.55] },
+      { code: '08', name: 'Atlántico', coords: [-74.95, 10.68] },
+      { code: '11', name: 'Bogotá, D. C.', coords: [-74.08, 4.61] },
+      { code: '13', name: 'Bolívar', coords: [-74.45, 8.75] },
+      { code: '15', name: 'Boyacá', coords: [-73.15, 5.75] },
+      { code: '17', name: 'Caldas', coords: [-75.30, 5.30] },
+      { code: '18', name: 'Caquetá', coords: [-74.10, 1.00] },
+      { code: '85', name: 'Casanare', coords: [-71.60, 5.40] },
+      { code: '19', name: 'Cauca', coords: [-76.80, 2.40] },
+      { code: '20', name: 'Cesar', coords: [-73.50, 9.50] },
+      { code: '27', name: 'Chocó', coords: [-76.95, 5.75] },
+      { code: '23', name: 'Córdoba', coords: [-75.75, 8.35] },
+      { code: '25', name: 'Cundinamarca', coords: [-74.15, 4.95] },
+      { code: '94', name: 'Guainía', coords: [-68.80, 2.70] },
+      { code: '95', name: 'Guaviare', coords: [-72.60, 1.90] },
+      { code: '41', name: 'Huila', coords: [-75.53, 2.54] },
+      { code: '44', name: 'La Guajira', coords: [-72.45, 11.45] },
+      { code: '47', name: 'Magdalena', coords: [-74.25, 10.25] },
+      { code: '50', name: 'Meta', coords: [-73.05, 3.35] },
+      { code: '52', name: 'Nariño', coords: [-77.90, 1.30] },
+      { code: '54', name: 'Norte de Santander', coords: [-72.85, 7.95] },
+      { code: '86', name: 'Putumayo', coords: [-75.85, 0.45] },
+      { code: '63', name: 'Quindío', coords: [-75.67, 4.46] },
+      { code: '66', name: 'Risaralda', coords: [-75.88, 5.02] },
+      { code: '88', name: 'San Andrés y Providencia', coords: [-81.70, 12.58] },
+      { code: '68', name: 'Santander', coords: [-73.32, 6.70] },
+      { code: '70', name: 'Sucre', coords: [-75.10, 9.05] },
+      { code: '73', name: 'Tolima', coords: [-75.25, 4.10] },
+      { code: '76', name: 'Valle del Cauca', coords: [-76.53, 3.80] },
+      { code: '97', name: 'Vaupés', coords: [-70.55, 0.65] },
+      { code: '99', name: 'Vichada', coords: [-69.40, 4.70] }
+    ];
+
+    const DEPT_BY_CODE = Object.fromEntries(COLOMBIA_DEPARTMENTS.map(d => [d.code, d]));
+
+    const INITIAL_RUMORS = [
+      {
+        id: 'cc-01',
+        url: 'https://colombiacheck.com/investigaciones/voto-fusil-en-antioquia-cifras-contradicen-gury-rodriguez-tras-su-llamado',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/aperturagury.jpg',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '30 jun',
+        fechaOrden: '2026-06-30',
+        titulo: '“Voto fusil” en Antioquia: cifras contradicen a \'Gury\' Rodríguez tras su llamado a bombardeos',
+        resumen: 'La revisión de resultados, riesgo electoral y presencia de grupos armados rebate la narrativa del concejal de Medellín.',
+        autor: 'Por Santiago Bernal Largo y Andrés Camilo Tuberquia Zuluaga - El Armadillo para RedCheq',
+        deptCode: '05',
+        departamento: 'Antioquia',
+        municipio: 'Medellín',
+        muniCode: '05001',
+        precision: 'municipio',
+        ubicacionLabel: 'Medellín, Antioquia',
+        ubicacionNota: 'Ubicado con precisión municipal en Medellín (concejal de Medellín sobre votación y riesgo electoral en Antioquia).',
+        coords: [-75.5636, 6.2518]
+      },
+      {
+        id: 'cc-02',
+        url: 'https://colombiacheck.com/chequeos/carro-con-propaganda-irregular-fue-apedreado-en-cartagena-por-desinformacion-sobre-votos',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-contratopedia-cartagena-carro-con-votos-marcados-web-comp.png',
+        tipo: 'Chequeo',
+        calificacion: 'Cuestionable',
+        fecha: '24 jun',
+        fechaOrden: '2026-06-24',
+        titulo: 'Carro con propaganda irregular fue apedreado en Cartagena por desinformación sobre “votos marcados”',
+        resumen: 'La tergiversación de los hechos alteró el orden público en un puesto de votación y llegó a las redes sociales, donde Petro ayudó a difundirla.',
+        autor: 'Por La Contratopedia Caribe',
+        deptCode: '13',
+        departamento: 'Bolívar',
+        municipio: 'Cartagena',
+        muniCode: '13001',
+        precision: 'municipio',
+        ubicacionLabel: 'Cartagena, Bolívar',
+        ubicacionNota: 'Ubicado con precisión municipal en Cartagena de Indias, Bolívar.',
+        coords: [-75.4794, 10.3910]
+      },
+      {
+        id: 'cc-03',
+        url: 'https://colombiacheck.com/chequeos/lista-con-diez-supuestos-logros-del-gobierno-petro-combina-afirmaciones-cuestionables-con',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-agudelo-cifras-cepeda-petro-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Chequeo Múltiple',
+        fecha: '20 jun',
+        fechaOrden: '2026-06-20',
+        titulo: 'Lista con diez supuestos logros del gobierno Petro combina afirmaciones cuestionables con verdaderas',
+        resumen: 'El mensaje, usado para hacerle campaña al candidato presidencial oficialista Iván Cepeda, recurre a cifras inexactas y omisión de contexto en varios datos.',
+        autor: 'Por Óscar Agudelo para Redcheq',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Desinformación de alcance nacional sobre balance de gobierno y campaña presidencial.',
+        coords: null
+      },
+      {
+        id: 'cc-04',
+        url: 'https://colombiacheck.com/chequeos/video-de-presion-del-eln-indigenas-es-viejo-no-tiene-relacion-con-campana-de-cepeda',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-soto-eln-voto-cepeda-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Falso',
+        fecha: '20 jun',
+        fechaOrden: '2026-06-20',
+        titulo: 'Video de presión del ELN a indígenas es viejo, no tiene relación con campaña de Cepeda',
+        resumen: 'La grabación, con la que impulsan la narrativa que asocia al candidato presidencial con el grupo ilegal, en realidad es de abril de 2025 y no lo menciona.',
+        autor: 'Por Laura Daniela Soto para RedCheq',
+        deptCode: '19',
+        departamento: 'Cauca',
+        municipio: 'San Sebastián',
+        muniCode: '19693',
+        precision: 'municipio',
+        ubicacionLabel: 'San Sebastián, Cauca',
+        ubicacionNota: 'Ubicado en San Sebastián, Cauca, lugar original del video de abril de 2025 usado fuera de contexto.',
+        coords: [-76.7740, 1.8400]
+      },
+      {
+        id: 'cc-05',
+        url: 'https://colombiacheck.com/investigaciones/la-narrativa-del-voto-fusil-por-cepeda-es-selectiva-y-exagerada',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-cruz-jerome-cepeda-gano-donde-hay-guerrilla-web.png',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '18 jun',
+        fechaOrden: '2026-06-18',
+        titulo: 'La narrativa del ‘voto fusil’ por Cepeda es selectiva y exagerada',
+        resumen: 'Una tabla de Excel difundida por una influenciadora de ultraderecha saca de contexto datos imprecisos de primera vuelta. El escenario completo es más complejo.',
+        autor: 'Por Laura Natalia Cruz',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Análisis electoral de alcance nacional sobre resultados de primera vuelta y presencia armada.',
+        coords: null
+      },
+      {
+        id: 'cc-06',
+        url: 'https://colombiacheck.com/chequeos/un-video-manipulado-con-ia-le-atribuye-ivan-cepeda-ataques-contra-antioquia',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-armadillo-cepeda-vs-antioquia-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Falso',
+        fecha: '18 jun',
+        fechaOrden: '2026-06-18',
+        titulo: 'Un video manipulado con IA le atribuye a Iván Cepeda ataques contra Antioquia',
+        resumen: 'A pocos días de la segunda vuelta presidencial, circula en TikTok un video falso con declaraciones hostiles contra el departamento que el candidato en realidad no dijo.',
+        autor: 'Por Santiago Bernal Largo y Andrés Camilo Tuberquia Zuluaga - El Armadillo para RedCheq',
+        deptCode: '05',
+        departamento: 'Antioquia',
+        municipio: null,
+        muniCode: null,
+        precision: 'departamento',
+        ubicacionLabel: 'Antioquia',
+        ubicacionNota: 'Ubicación a nivel departamental en Antioquia (no se especifica un municipio puntual).',
+        coords: [-75.58, 7.00]
+      },
+      {
+        id: 'cc-07',
+        url: 'https://colombiacheck.com/chequeos/suplantacion-el-tiempo-atribuye-cepeda-falsa-propuesta-de-aplicar-modelo-de-cuba-y',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-mosquetero-cepeda-cuba-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Falso',
+        fecha: '18 jun',
+        fechaOrden: '2026-06-18',
+        titulo: 'Suplantación a El Tiempo atribuye a Cepeda falsa propuesta de aplicar modelo de Cuba y Venezuela',
+        resumen: 'La imagen imita la identidad visual del medio, que nunca publicó esa pieza, para endilgarle al candidato un pronunciamiento que no ha hecho.',
+        autor: 'Por El Cuarto Mosquetero',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Suplantación de un medio nacional dirigida al debate presidencial en todo el país.',
+        coords: null
+      },
+      {
+        id: 'cc-08',
+        url: 'https://colombiacheck.com/chequeos/con-video-falso-con-ia-atribuyen-ivan-cepeda-amenaza-contra-los-santandereanos',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-06/chequeo-redcheq-metropol-cepeda-vs-santander-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Falso',
+        fecha: '12 jun',
+        fechaOrden: '2026-06-12',
+        titulo: 'Con video falso con IA atribuyen a Iván Cepeda amenaza contra los santandereanos',
+        resumen: 'El ‘deepfake’ imita al candidato presidencial de izquierda para mostrarlo maldiciendo a la población de Santander y señalando a la región como “paramilitar y asesina”.',
+        autor: 'Por Metropolitano',
+        deptCode: '68',
+        departamento: 'Santander',
+        municipio: null,
+        muniCode: null,
+        precision: 'departamento',
+        ubicacionLabel: 'Santander',
+        ubicacionNota: 'Ubicación a nivel departamental en Santander (alusión a la población del departamento).',
+        coords: [-73.32, 6.70]
+      },
+      {
+        id: 'cc-09',
+        url: 'https://colombiacheck.com/investigaciones/no-quieren-entregar-detalles-del-software-de-las-elecciones-pa-robarselas',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/chequeo-redcheq-pipol-codigo-registraduria-web.png',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '31 may',
+        fechaOrden: '2026-05-31',
+        titulo: '¿No quieren entregar detalles del software de las elecciones pa\' robárselas?',
+        resumen: 'El presidente de Colombia, Gustavo Petro, tiene una pelea casada con la registraduría por un código fuente. Aquí le explicamos el cuento.',
+        autor: 'Por Paula Bedoya - Economía para la Pipol para RedCheq',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Explicador nacional sobre el software de escrutinio y la Registraduría Nacional.',
+        coords: null
+      },
+      {
+        id: 'cc-10',
+        url: 'https://colombiacheck.com/chequeos/pendon-favor-de-paloma-valencia-en-ibague-fue-modificado-con-ia-para-ponerlo-en-su-contra',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/chequeo-valla-ibague-antiuribista-redcheq-web-comp.png',
+        tipo: 'Chequeo',
+        calificacion: 'Falso',
+        fecha: '31 may',
+        fechaOrden: '2026-05-31',
+        titulo: 'Pendón a favor de Paloma Valencia en Ibagué fue modificado con IA para ponerlo en su contra',
+        resumen: 'El aviso decía ‘Es Paloma o nunca’ y lo cambiaron a ‘Con Paloma nunca más’.',
+        autor: 'Por María Alejandra Ruiz Mallungo para RedCheq',
+        deptCode: '73',
+        departamento: 'Tolima',
+        municipio: 'Ibagué',
+        muniCode: '73001',
+        precision: 'municipio',
+        ubicacionLabel: 'Ibagué, Tolima',
+        ubicacionNota: 'Ubicado con precisión municipal en Ibagué, Tolima.',
+        coords: [-75.2322, 4.4389]
+      },
+      {
+        id: 'cc-11',
+        url: 'https://colombiacheck.com/investigaciones/encuestas-de-ultima-hora-de-tempo-que-favorecen-valencia-tienen-un-nexo-con-dilian',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/chequeo-redcheq-mosquetero-encuesta-rara-web-1.png',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '29 may',
+        fechaOrden: '2026-05-29',
+        titulo: 'Encuestas de última hora de Tempo que favorecen a Valencia tienen un nexo con Dilian Francisca Toro',
+        resumen: 'Las mediciones de esta firma poco conocida, pautadas en medios regionales y cubiertas por muchos otros, fueron pagadas por una empresa ligada al clan de la gobernadora del Valle.',
+        autor: 'Por El Cuarto Mosquetero',
+        deptCode: '76',
+        departamento: 'Valle del Cauca',
+        municipio: null,
+        muniCode: null,
+        precision: 'departamento',
+        ubicacionLabel: 'Valle del Cauca',
+        ubicacionNota: 'Ubicación a nivel departamental en Valle del Cauca (nexo con el entorno de la gobernación del Valle).',
+        coords: [-76.53, 3.80]
+      },
+      {
+        id: 'cc-12',
+        url: 'https://colombiacheck.com/chequeos/video-recorta-discurso-de-petro-para-insinuar-que-gastara-toda-la-plata-antes-del-cambio',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/260523-chequeo-redcheq-pipol-petro-promete-gastarse-todo-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Cuestionable',
+        fecha: '24 may',
+        fechaOrden: '2026-05-24',
+        titulo: 'Video recorta discurso de Petro para insinuar que “gastará toda la plata” antes del cambio de presidente',
+        resumen: 'El clip omite el contexto: el mandatario habló de baja ejecución y de recursos de emergencia por ola invernal. Además, el presupuesto se gira mes a mes vía PAC.',
+        autor: 'Por Eloísa Fagua - Economía para la Pipol para RedCheq',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Chequeo de alcance nacional sobre presupuesto general de la nación y transición presidencial.',
+        coords: null
+      },
+      {
+        id: 'cc-13',
+        url: 'https://colombiacheck.com/chequeos/pagina-huilense-de-facebook-preve-triunfo-de-valencia-con-base-en-datos-de-portal-de',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/260523-chequeo-redcheq-huila-polymarket-web.png',
+        tipo: 'Chequeo',
+        calificacion: 'Cuestionable',
+        fecha: '24 may',
+        fechaOrden: '2026-05-24',
+        titulo: 'Página huilense de Facebook prevé triunfo de Valencia con base en datos de portal de apuestas',
+        resumen: 'Impacto Huila Noticias saca de contexto cifras de Polymarket como si fueran una muestra de intención de voto a favor de la candidata presidencial uribista.',
+        autor: 'Por María Alejandra Ruiz Mallungo para RedCheq',
+        deptCode: '41',
+        departamento: 'Huila',
+        municipio: null,
+        muniCode: null,
+        precision: 'departamento',
+        ubicacionLabel: 'Huila',
+        ubicacionNota: 'Ubicación a nivel departamental en Huila (difundido por Impacto Huila Noticias).',
+        coords: [-75.53, 2.54]
+      },
+      {
+        id: 'cc-14',
+        url: 'https://colombiacheck.com/investigaciones/como-la-noticia-de-unos-danos-fincas-en-narino-se-volvio-un-ataque-de-propaganda',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/redcheq-indigenas-y-fincas-lecheras-en-narino-web.png',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '15 may',
+        fechaOrden: '2026-05-15',
+        titulo: '¿Cómo la noticia de unos daños a fincas en Nariño se volvió un ataque de propaganda contra Quilcué?',
+        resumen: 'Señalamientos sin pruebas a la candidata vicepresidencial y al CRIC por daños a propiedades en Guachucal tienen como telón de fondo un viejo conflicto de tierras y una narrativa estigmatizante.',
+        autor: 'Por Laura Natalia Cruz y Laura Soto para RedCheq',
+        deptCode: '52',
+        departamento: 'Nariño',
+        municipio: 'Guachucal',
+        muniCode: '52317',
+        precision: 'municipio',
+        ubicacionLabel: 'Guachucal, Nariño',
+        ubicacionNota: 'Ubicado con precisión municipal en Guachucal, Nariño.',
+        coords: [-77.7311, 0.9606]
+      },
+      {
+        id: 'cc-15',
+        url: 'https://colombiacheck.com/investigaciones/si-la-derecha-llega-la-presidencia-daniel-quintero-tendria-mas-riesgo-de-terminar',
+        image: 'https://colombiacheck.s3.us-east-2.amazonaws.com/colcheck/2026-05/redcheq-armadillo-quintero-a-la-carcel-con-presidente-de-derecha-web.png',
+        tipo: 'Explicador',
+        calificacion: 'Explicador',
+        fecha: '8 may',
+        fechaOrden: '2026-05-08',
+        titulo: 'Si la derecha llega a la Presidencia, ¿Daniel Quintero tendría más riesgo de terminar en la cárcel?',
+        resumen: 'Cuentas opositoras prevén “un 90% de probabilidad” de que el nuevo superintendente, imputado por corrupción, vaya preso; predicción que omite la independencia de poderes.',
+        autor: 'Por Santiago Bernal Largo y Andrés Camilo Tuberquia Zuluaga - El Armadillo para RedCheq',
+        deptCode: '00',
+        departamento: 'Nacional',
+        municipio: null,
+        muniCode: null,
+        precision: 'nacional',
+        ubicacionLabel: 'Todo el país',
+        ubicacionNota: 'Explicador institucional de alcance nacional sobre separación de poderes y campaña presidencial.',
+        coords: null
+      }
+    ];
+
+    const state = {
+      rumors: [...INITIAL_RUMORS],
+      selectedTerritory: 'ALL',
+      selectedMunicipality: null,
+      selectedVerdict: 'ALL',
+      searchQuery: '',
+      geoData: null,
+      geoLoaded: false,
+      muniFeatures: [],
+      muniLoaded: false,
+      muniLoadingPromise: null,
+      muniDynamicCache: {}
+    };
+
+    const mapCtx = {
+      ready: false,
+      width: 0,
+      height: 0,
+      projection: null,
+      pathGen: null,
+      mainlandFeatures: [],
+      sanAndresFeatures: [],
+      featureByCode: {},
+      svg: null,
+      viewportG: null,
+      deptGroup: null,
+      muniGeoLayer: null,
+      muniFocusLayer: null,
+      pinsGroup: null,
+      sanAndresInsetG: null,
+      currentTransform: { tx: 0, ty: 0, k: 1 }
+    };
+
+    const els = {
+      kpiTotal: document.getElementById('kpiTotal'),
+      kpiDepts: document.getElementById('kpiDepts'),
+      kpiMunis: document.getElementById('kpiMunis'),
+      territorySelect: document.getElementById('territorySelect'),
+      methodToggleBtn: document.getElementById('methodToggleBtn'),
+      methodPopover: document.getElementById('methodPopover'),
+      methodCloseBtn: document.getElementById('methodCloseBtn'),
+      mapWrapper: document.getElementById('mapWrapper'),
+      mapLoader: document.getElementById('mapLoader'),
+      mapSvg: document.getElementById('colombiaMapSvg'),
+      closeupHud: document.getElementById('closeupHud'),
+      mapResetBtn: document.getElementById('mapResetBtn'),
+      mapTooltip: document.getElementById('mapTooltip'),
+      nationalPillBtn: document.getElementById('nationalPillBtn'),
+      nationalCountBadge: document.getElementById('nationalCountBadge'),
+      searchInput: document.getElementById('searchInput'),
+      verdictFilters: document.getElementById('verdictFilters'),
+      feedHeading: document.getElementById('feedHeading'),
+      feedCounter: document.getElementById('feedCounter'),
+      feedScopeHint: document.getElementById('feedScopeHint'),
+      clearAllFiltersBtn: document.getElementById('clearAllFiltersBtn'),
+      feedScrollContainer: document.getElementById('feedScrollContainer'),
+      rumorsList: document.getElementById('rumorsList'),
+      emptyState: document.getElementById('emptyState'),
+      detailModal: document.getElementById('detailModal'),
+      detailContent: document.getElementById('detailContent'),
+      submitModal: document.getElementById('submitModal'),
+      formDept: document.getElementById('formDept'),
+      embedModal: document.getElementById('embedModal'),
+      embedScopeSelect: document.getElementById('embedScopeSelect'),
+      embedCodeBox: document.getElementById('embedCodeBox'),
+      toast: document.getElementById('toast'),
+      toastText: document.getElementById('toastText')
+    };
+
+    function normalizeText(str) {
+      return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    const DEPT_CODE_BY_NORM_NAME = (() => {
+      const map = {};
+      COLOMBIA_DEPARTMENTS.forEach(d => {
+        map[normalizeText(d.name)] = d.code;
+      });
+      map['santafe de bogota d.c'] = '11';
+      map['santafe de bogota d.c.'] = '11';
+      map['bogota d.c.'] = '11';
+      map['bogota d.c'] = '11';
+      map['bogota'] = '11';
+      map['archipielago de san andres providencia y santa catalina'] = '88';
+      map['san andres y providencia'] = '88';
+      map['san andres'] = '88';
+      map['valle'] = '76';
+      map['guajira'] = '44';
+      return map;
+    })();
+
+    function getFeatureDeptCode(feature) {
+      const p = feature?.properties || {};
+      const rawCode = p.DPTO || p.DPTO_CCDGO || p.dpto || p.code || '';
+      if (rawCode !== '' && rawCode !== null && rawCode !== undefined) {
+        const digits = String(rawCode).replace(/\D/g, '');
+        if (digits) {
+          const padded = digits.padStart(2, '0');
+          if (DEPT_BY_CODE[padded]) return padded;
+        }
+      }
+      const rawName = p.NOMBRE_DPT || p.DPTO_CNMBR || p.name || p.NAME_1 || '';
+      const norm = normalizeText(rawName);
+      if (DEPT_CODE_BY_NORM_NAME[norm]) return DEPT_CODE_BY_NORM_NAME[norm];
+      const partial = COLOMBIA_DEPARTMENTS.find(d => {
+        const dn = normalizeText(d.name);
+        return norm && (norm.includes(dn) || dn.includes(norm));
+      });
+      return partial ? partial.code : null;
+    }
+
+    let toastTimer = null;
+    function showToast(message) {
+      if (!els.toast || !els.toastText) return;
+      els.toastText.textContent = message;
+      els.toast.classList.remove('opacity-0', 'translate-y-3');
+      els.toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        els.toast.classList.add('opacity-0', 'translate-y-3');
+        els.toast.classList.remove('opacity-100', 'translate-y-0');
+      }, 3200);
+    }
+
+    function copyTextFallback(text, successMsg) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+            .then(() => showToast(successMsg))
+            .catch(() => legacyCopy(text, successMsg));
+        } else {
+          legacyCopy(text, successMsg);
+        }
+      } catch (err) {
+        legacyCopy(text, successMsg);
+      }
+    }
+
+    function legacyCopy(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(successMsg);
+      } catch (err) {
+        showToast('No se pudo copiar automáticamente. Selecciona el texto manualmente.');
+      }
+    }
+
+    /**
+     * Normaliza la orientación de anillos (winding order) de un polígono GeoJSON
+     * a la convención esférica de D3 v7 (exterior horario, área < 2π) para evitar
+     * inversiones o errores de encuadre al proyectar límites municipales.
+     */
+    function normalizePolygonRings(rings) {
+      if (!Array.isArray(rings)) return rings;
+      return rings.map((ring, idx) => {
+        if (!Array.isArray(ring) || ring.length < 4) return ring;
+        const area = d3.geoArea({ type: 'Polygon', coordinates: [ring] });
+        if (!Number.isFinite(area) || area === 0) return ring;
+        const shouldReverse = idx === 0 ? area > 2 * Math.PI : area < 2 * Math.PI;
+        return shouldReverse ? [...ring].reverse() : ring;
+      });
+    }
+
+    function normalizeFeatureWinding(feature) {
+      if (!feature || !feature.geometry) return feature;
+      try {
+        const geom = feature.geometry;
+        if (geom.type === 'Polygon') {
+          return {
+            ...feature,
+            geometry: { ...geom, coordinates: normalizePolygonRings(geom.coordinates) }
+          };
+        }
+        if (geom.type === 'MultiPolygon') {
+          return {
+            ...feature,
+            geometry: {
+              ...geom,
+              coordinates: geom.coordinates.map(poly => normalizePolygonRings(poly))
+            }
+          };
+        }
+      } catch (err) {
+        return feature;
+      }
+      return feature;
+    }
+
+    /**
+     * Extrae código DANE (5 dígitos), departamento (2 dígitos) y nombre normalizado
+     * de un feature municipal proveniente de DANE MGN (TopoJSON o GeoJSON).
+     */
+    function extractMunicipalityMeta(feature) {
+      const p = feature.properties || {};
+      let rawCode = p.MPIO_CDPMP || p.MPIOS || p.CODIGO_MPI || p.cod_mpio || feature.id || '';
+      if (!rawCode && p.DPTO_CCDGO && p.MPIO_CCDGO) {
+        rawCode = String(p.DPTO_CCDGO).padStart(2, '0') + String(p.MPIO_CCDGO).padStart(3, '0');
+      }
+      const digits = String(rawCode).replace(/\D/g, '');
+      const muniCode = digits.length >= 4 ? digits.padStart(5, '0').slice(0, 5) : '';
+
+      let deptCode = '';
+      if (p.DPTO_CCDGO || p.DPTO || p.dpto || p.dpt) {
+        const rawDept = String(p.DPTO_CCDGO || p.DPTO || p.dpto || p.dpt).replace(/\D/g, '');
+        if (rawDept) deptCode = rawDept.padStart(2, '0');
+      } else if (muniCode) {
+        deptCode = muniCode.slice(0, 2);
+      }
+
+      const rawName = p.MPIO_CNMBR || p.NOMBRE_MPI || p.NOM_MPIO || p.name || p.NAME_2 || p.nombre || '';
+      return {
+        muniCode,
+        deptCode,
+        name: String(rawName).trim(),
+        normName: normalizeText(rawName)
+      };
+    }
+
+    /**
+     * Carga en segundo plano la cartografía oficial de municipios de Colombia (DANE)
+     * para mostrar el polígono municipal exacto únicamente cuando se selecciona un municipio.
+     */
+    async function loadColombiaMunicipalities() {
+      if (state.muniLoaded) return state.muniFeatures;
+      if (state.muniLoadingPromise) return state.muniLoadingPromise;
+
+      const sources = [
+        'https://cdn.jsdelivr.net/gh/caticoa3/colombia_mapa@master/colombia_2018_simplified.topojson',
+        'https://raw.githubusercontent.com/caticoa3/colombia_mapa/master/colombia_2018_simplified.topojson',
+        'https://cdn.jsdelivr.net/gh/finiterank/mapa-colombia-js@master/colombia-municipios.json',
+        'https://raw.githubusercontent.com/finiterank/mapa-colombia-js/master/colombia-municipios.json',
+        'https://cdn.jsdelivr.net/gh/caticoa3/colombia_mapa@master/co_2018_MGN_MPIO_POLITICO.geojson'
+      ];
+
+      state.muniLoadingPromise = (async () => {
+        for (const url of sources) {
+          try {
+            const response = await fetch(url);
+            if (!response.ok) continue;
+            const json = await response.json();
+            let features = [];
+
+            if (json && json.type === 'Topology' && typeof topojson !== 'undefined' && json.objects) {
+              // Seleccionar automáticamente el objeto de municipios (>200 polígonos)
+              const objKeys = Object.keys(json.objects);
+              let bestKey = objKeys[0];
+              let maxLen = 0;
+              objKeys.forEach(key => {
+                const len = json.objects[key]?.geometries?.length || 0;
+                if (len > maxLen) {
+                  maxLen = len;
+                  bestKey = key;
+                }
+              });
+              if (bestKey && maxLen > 200) {
+                const fc = topojson.feature(json, json.objects[bestKey]);
+                features = fc?.features || [];
+              }
+            } else if (json && Array.isArray(json.features) && json.features.length > 200) {
+              features = json.features;
+            }
+
+            if (features.length > 200) {
+              state.muniFeatures = features
+                .filter(f => f && f.geometry)
+                .map(f => {
+                  const normalized = normalizeFeatureWinding(f);
+                  return {
+                    feature: normalized,
+                    meta: extractMunicipalityMeta(normalized)
+                  };
+                });
+              state.muniLoaded = true;
+              // Si el usuario ya tenía un municipio en close-up, renderizar su cartografía de inmediato
+              if (state.selectedMunicipality && mapCtx.ready) {
+                updateMapState({ animate: true });
+              }
+              return state.muniFeatures;
+            }
+          } catch (err) {
+            console.warn('Fuente cartográfica municipal alternativa falló:', url, err);
+          }
+        }
+        state.muniLoaded = true;
+        if (state.selectedMunicipality && mapCtx.ready) {
+          updateMapState({ animate: true });
+        }
+        return [];
+      })();
+
+      return state.muniLoadingPromise;
+    }
+
+    /**
+     * Busca el polígono exacto de un municipio por código DANE (5 dígitos),
+     * por nombre dentro del departamento o por contención espacial exacta (coords).
+     */
+    function findMunicipalityFeature(deptCode, muniName, muniCode = null, coords = null) {
+      if (!muniName && !muniCode && !coords) return null;
+
+      // 1. Revisar caché dinámica (polígonos obtenidos bajo demanda vía Nominatim)
+      const cacheKey = `${deptCode}::${normalizeText(muniName)}`;
+      if (state.muniDynamicCache[cacheKey]) {
+        return state.muniDynamicCache[cacheKey];
+      }
+
+      if (!state.muniFeatures.length) return null;
+
+      // 2. Coincidencia exacta por código DANE DIVIPOLA de 5 dígitos
+      if (muniCode) {
+        const padded = String(muniCode).padStart(5, '0');
+        const byCode = state.muniFeatures.find(entry => entry.meta.muniCode === padded);
+        if (byCode) return byCode.feature;
+      }
+
+      // 3. Coincidencia por nombre normalizado dentro del departamento seleccionado
+      const targetNorm = normalizeText(muniName);
+      const deptPool = deptCode && deptCode !== 'ALL' && deptCode !== '00'
+        ? state.muniFeatures.filter(entry => !entry.meta.deptCode || entry.meta.deptCode === deptCode)
+        : state.muniFeatures;
+
+      if (targetNorm) {
+        const exact = deptPool.find(entry => entry.meta.normName === targetNorm);
+        if (exact) return exact.feature;
+
+        // Soporta variantes oficiales DANE como "CARTAGENA DE INDIAS" vs "Cartagena"
+        const startsWith = deptPool.find(entry =>
+          entry.meta.normName && (entry.meta.normName.startsWith(targetNorm) || targetNorm.startsWith(entry.meta.normName))
+        );
+        if (startsWith) return startsWith.feature;
+
+        const includes = deptPool.find(entry =>
+          entry.meta.normName && (entry.meta.normName.includes(targetNorm) || targetNorm.includes(entry.meta.normName))
+        );
+        if (includes) return includes.feature;
+      }
+
+      // 4. Respaldo espacial exacto: encontrar el polígono que contiene las coordenadas [lon, lat]
+      if (Array.isArray(coords) && coords.length === 2) {
+        const spatialMatch = deptPool.find(entry => {
+          try {
+            return d3.geoContains(entry.feature, coords);
+          } catch (e) {
+            return false;
+          }
+        });
+        if (spatialMatch) return spatialMatch.feature;
+      }
+
+      return null;
+    }
+
+    /**
+     * Respaldo bajo demanda (OpenStreetMap Nominatim GeoJSON) por si se consulta
+     * un municipio nuevo o la descarga del TopoJSON global no estuviera disponible.
+     */
+    async function fetchMunicipalityBoundaryOnDemand(deptCode, muniName) {
+      const cacheKey = `${deptCode}::${normalizeText(muniName)}`;
+      if (cacheKey in state.muniDynamicCache) return state.muniDynamicCache[cacheKey];
+      // Marcar en curso para evitar peticiones duplicadas
+      state.muniDynamicCache[cacheKey] = null;
+
+      try {
+        const deptName = DEPT_BY_CODE[deptCode]?.name || '';
+        const q = encodeURIComponent(`${muniName}, ${deptName}, Colombia`);
+        const url = `https://nominatim.openstreetmap.org/search?q=${q}&format=geojson&polygon_geojson=1&limit=3`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'es' } });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const polyFeature = (data?.features || []).find(
+          f => f?.geometry?.type === 'Polygon' || f?.geometry?.type === 'MultiPolygon'
+        );
+        if (polyFeature) {
+          const normalized = normalizeFeatureWinding(polyFeature);
+          state.muniDynamicCache[cacheKey] = normalized;
+          if (state.selectedTerritory === deptCode && normalizeText(state.selectedMunicipality) === normalizeText(muniName)) {
+            updateMapState({ animate: true });
+          }
+          return normalized;
+        }
+      } catch (err) {
+        console.warn('No se pudo obtener polígono municipal bajo demanda:', err);
+      }
+      return null;
+    }
+
+    /* =========================================================================
+       CÁLCULO DE CONTEOS Y FILTRADO
+    ========================================================================= */
+    function getFilteredRumors({ ignoreVerdict = false } = {}) {
+      const q = normalizeText(state.searchQuery);
+      return state.rumors.filter(item => {
+        if (state.selectedTerritory !== 'ALL' && item.deptCode !== state.selectedTerritory) {
+          return false;
+        }
+        if (state.selectedMunicipality) {
+          if (normalizeText(item.municipio) !== normalizeText(state.selectedMunicipality)) {
+            return false;
+          }
+        }
+        if (!ignoreVerdict && state.selectedVerdict !== 'ALL' && item.calificacion !== state.selectedVerdict) {
+          return false;
+        }
+        if (q) {
+          const haystack = normalizeText(
+            `${item.titulo} ${item.resumen} ${item.autor} ${item.departamento} ${item.municipio || ''} ${item.calificacion}`
+          );
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function getCountsByDept() {
+      // Para colorear el mapa respetando búsqueda y veredicto activos
+      const q = normalizeText(state.searchQuery);
+      const counts = {};
+      state.rumors.forEach(item => {
+        if (state.selectedVerdict !== 'ALL' && item.calificacion !== state.selectedVerdict) return;
+        if (q) {
+          const haystack = normalizeText(
+            `${item.titulo} ${item.resumen} ${item.autor} ${item.departamento} ${item.municipio || ''} ${item.calificacion}`
+          );
+          if (!haystack.includes(q)) return;
+        }
+        counts[item.deptCode] = (counts[item.deptCode] || 0) + 1;
+      });
+      return counts;
+    }
+
+    function getChoroplethColor(count) {
+      if (!count || count <= 0) return '#EAE7F2';
+      if (count === 1) return '#C8B9EE';
+      return '#8F73D1';
+    }
+
+    /* =========================================================================
+       RENDERIZADO DEL MAPA D3-GEO (Polígonos + Recuadro San Andrés + Pines)
+    ========================================================================= */
+    async function loadColombiaGeoJSON() {
+      const sources = [
+        'https://gist.githubusercontent.com/john-guerra/43c7656821069d00dcbc/raw/be6a6e239cd5b5b803c6e7c2ec405b793a9064dd/Colombia.geo.json',
+        'https://code.highcharts.com/mapdata/countries/co/co-all.geo.json'
+      ];
+
+      for (const url of sources) {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) continue;
+          const json = await response.json();
+          if (json && Array.isArray(json.features) && json.features.length > 20) {
+            state.geoData = json;
+            state.geoLoaded = true;
+            els.mapLoader.classList.add('hidden');
+            buildMapGeometry();
+            updateMapState({ animate: false });
+            return;
+          }
+        } catch (err) {
+          console.warn('Fuente cartográfica alternativa falló:', url, err);
+        }
+      }
+
+      // Fallback elegante en caso de navegación sin conexión externa
+      els.mapLoader.innerHTML = `
+        <div class="p-4 text-center">
+          <p class="text-xs font-bold text-cc-purpleDeep mb-2">No se pudo descargar el mapa vectorial externo.</p>
+          <p class="text-[11px] text-cc-muted mb-3">Puedes explorar igualmente por territorio usando el menú superior o los accesos directos:</p>
+          <div id="offlineDeptGrid" class="flex flex-wrap justify-center gap-1.5"></div>
+        </div>
+      `;
+      renderOfflineDeptPills();
+    }
+
+    function renderOfflineDeptPills() {
+      const grid = document.getElementById('offlineDeptGrid');
+      if (!grid) return;
+      const counts = getCountsByDept();
+      const activeDepts = COLOMBIA_DEPARTMENTS.filter(d => counts[d.code]);
+      grid.innerHTML = activeDepts.map(d => `
+        <button type="button" onclick="selectTerritory('${d.code}')"
+          class="px-2.5 py-1 rounded-lg bg-cc-purpleSoft hover:bg-cc-purple hover:text-white text-cc-purpleDeep text-xs font-bold transition cursor-pointer">
+          ${d.name} (${counts[d.code]})
+        </button>
+      `).join('');
+    }
+
+    /**
+     * Formatea coordenadas [lon, lat] en etiqueta geográfica legible para el close-up municipal
+     */
+    function formatCoordsLabel(coords) {
+      if (!coords) return '';
+      const [lon, lat] = coords;
+      const latStr = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`;
+      const lonStr = `${Math.abs(lon).toFixed(2)}° ${lon < 0 ? 'O' : 'E'}`;
+      return `${latStr} · ${lonStr}`;
+    }
+
+    /**
+     * Construye la geometría base del mapa una sola vez (y en redimensionados).
+     * Permite que el close-up por departamento o municipio anime suavemente con D3.
+     */
+    function buildMapGeometry() {
+      if (!state.geoLoaded || !state.geoData) return;
+
+      const rect = els.mapWrapper.getBoundingClientRect();
+      const width = Math.max(260, Math.round(rect.width));
+      const height = Math.max(280, Math.round(rect.height));
+
+      const svg = d3.select(els.mapSvg);
+      svg.attr('viewBox', `0 0 ${width} ${height}`);
+      svg.selectAll('*').remove();
+
+      const mainlandFeatures = [];
+      const sanAndresFeatures = [];
+      const featureByCode = {};
+
+      state.geoData.features.forEach(f => {
+        const code = getFeatureDeptCode(f);
+        if (code) featureByCode[code] = f;
+        if (code === '88') {
+          sanAndresFeatures.push(f);
+        } else {
+          mainlandFeatures.push(f);
+        }
+      });
+
+      const mainlandCollection = { type: 'FeatureCollection', features: mainlandFeatures };
+      const padX = Math.max(16, width * 0.055);
+      const padTop = Math.max(20, height * 0.05);
+      const padBottom = Math.max(32, height * 0.085);
+
+      const projection = d3.geoMercator().fitExtent(
+        [[padX, padTop], [width - padX, height - padBottom]],
+        mainlandCollection
+      );
+      const pathGen = d3.geoPath().projection(projection);
+
+      // Grupo principal transformable para el close-up animado
+      const viewportG = svg.append('g').attr('class', 'map-viewport');
+      const deptGroup = viewportG.append('g').attr('class', 'departments-layer');
+      const muniGeoLayer = viewportG.append('g').attr('class', 'muni-geo-layer');
+      const muniFocusLayer = viewportG.append('g').attr('class', 'muni-focus-layer pointer-events-none');
+      const pinsGroup = viewportG.append('g').attr('class', 'pins-layer');
+
+      // Polígonos departamentales continentales
+      deptGroup.selectAll('path')
+        .data(mainlandFeatures)
+        .join('path')
+        .attr('d', pathGen)
+        .attr('data-code', d => getFeatureDeptCode(d) || '')
+        .attr('class', 'dept-path')
+        .attr('stroke', '#FFFFFF')
+        .attr('stroke-width', 0.9)
+        .on('mouseenter', function(event, d) {
+          const code = getFeatureDeptCode(d);
+          const countsByDept = getCountsByDept();
+          const deptInfo = DEPT_BY_CODE[code] || { name: d.properties.NOMBRE_DPT || 'Departamento' };
+          const count = countsByDept[code] || 0;
+          const deptItems = state.rumors.filter(r => r.deptCode === code);
+          const munis = [...new Set(deptItems.map(r => r.municipio).filter(Boolean))];
+          showMapTooltip(event, `
+            <div class="font-bold text-cc-cyan text-[12px]">${deptInfo.name}</div>
+            <div class="text-white/95 mt-0.5">${count === 0 ? 'Sin rumores registrados aún' : `${count} ${count === 1 ? 'verificación' : 'verificaciones'}`}</div>
+            ${munis.length ? `<div class="text-[10px] text-white/80 mt-1">📍 ${munis.join(', ')}</div>` : ''}
+            <div class="text-[10px] text-cc-cyan/90 mt-1">Clic para hacer close-up</div>
+          `);
+        })
+        .on('mousemove', moveMapTooltip)
+        .on('mouseleave', hideMapTooltip)
+        .on('click', (event, d) => {
+          event.stopPropagation();
+          const code = getFeatureDeptCode(d);
+          if (!code) return;
+          // Si ya estamos en el municipio dentro de este departamento, volver al departamento;
+          // si ya estamos en el departamento sin municipio, volver a todo el país.
+          if (state.selectedTerritory === code && state.selectedMunicipality) {
+            selectTerritory(code, null);
+          } else if (state.selectedTerritory === code) {
+            selectTerritory('ALL', null);
+          } else {
+            selectTerritory(code, null);
+          }
+        });
+
+      // Recuadro fijo para San Andrés y Providencia (se oculta suavemente al hacer close-up continental)
+      let sanAndresInsetG = null;
+      if (sanAndresFeatures.length > 0) {
+        const insetW = 64;
+        const insetH = 50;
+        const insetX = 10;
+        const insetY = 10;
+
+        sanAndresInsetG = svg.append('g')
+          .attr('class', 'san-andres-inset')
+          .attr('transform', `translate(${insetX}, ${insetY})`)
+          .style('transition', 'opacity 250ms ease');
+
+        sanAndresInsetG.append('rect')
+          .attr('class', 'sa-box')
+          .attr('width', insetW)
+          .attr('height', insetH)
+          .attr('rx', 10)
+          .attr('fill', '#FFFFFF')
+          .attr('fill-opacity', 0.9)
+          .attr('stroke', '#DCD5EE')
+          .attr('stroke-width', 1)
+          .style('cursor', 'pointer')
+          .on('click', event => {
+            event.stopPropagation();
+            selectTerritory(state.selectedTerritory === '88' ? 'ALL' : '88', null);
+          });
+
+        const saProj = d3.geoMercator().fitExtent(
+          [[8, 6], [insetW - 8, insetH - 15]],
+          { type: 'FeatureCollection', features: sanAndresFeatures }
+        );
+        const saPath = d3.geoPath().projection(saProj);
+
+        sanAndresInsetG.selectAll('path')
+          .data(sanAndresFeatures)
+          .join('path')
+          .attr('class', 'sa-path')
+          .attr('d', saPath)
+          .attr('stroke', '#8F73D1')
+          .attr('stroke-width', 0.8)
+          .style('cursor', 'pointer')
+          .on('mouseenter', event => {
+            const count = getCountsByDept()['88'] || 0;
+            showMapTooltip(event, `
+              <div class="font-bold text-cc-cyan">San Andrés y Providencia</div>
+              <div class="mt-0.5">${count === 0 ? 'Sin rumores registrados aún' : `${count} verificaciones`}</div>
+            `);
+          })
+          .on('mousemove', moveMapTooltip)
+          .on('mouseleave', hideMapTooltip)
+          .on('click', event => {
+            event.stopPropagation();
+            selectTerritory(state.selectedTerritory === '88' ? 'ALL' : '88', null);
+          });
+
+        sanAndresInsetG.append('text')
+          .attr('x', insetW / 2)
+          .attr('y', insetH - 5)
+          .attr('text-anchor', 'middle')
+          .attr('font-size', '8px')
+          .attr('font-weight', '700')
+          .attr('fill', '#665E7A')
+          .text('San Andrés');
+      }
+
+      // Clic en el mar/fondo del SVG restaura la vista de todo el país
+      svg.on('click', () => {
+        if (state.selectedTerritory !== 'ALL' || state.selectedMunicipality) {
+          selectTerritory('ALL', null);
+        }
+      });
+
+      Object.assign(mapCtx, {
+        ready: true,
+        width,
+        height,
+        projection,
+        pathGen,
+        mainlandFeatures,
+        sanAndresFeatures,
+        featureByCode,
+        svg,
+        viewportG,
+        deptGroup,
+        muniGeoLayer,
+        muniFocusLayer,
+        pinsGroup,
+        sanAndresInsetG
+      });
+    }
+
+    /**
+     * Calcula la transformación exacta (tx, ty, k) de close-up estilo Factchequeado
+     * para el departamento seleccionado o el municipio exacto seleccionado.
+     */
+    function computeTargetZoom() {
+      const { width, height, projection, pathGen, featureByCode } = mapCtx;
+      if (!width || !height) return { tx: 0, ty: 0, k: 1, mode: 'country', focusPoint: null, muniFeature: null };
+
+      // Vista nacional o todos los territorios
+      if (state.selectedTerritory === 'ALL' || state.selectedTerritory === '00' || state.selectedTerritory === '88') {
+        return { tx: 0, ty: 0, k: 1, mode: 'country', focusPoint: null, muniFeature: null };
+      }
+
+      const deptFeature = featureByCode[state.selectedTerritory];
+      let deptK = 3.2;
+      let deptCenter = [width / 2, height / 2];
+
+      if (deptFeature) {
+        const [[x0, y0], [x1, y1]] = pathGen.bounds(deptFeature);
+        const dx = Math.max(12, x1 - x0);
+        const dy = Math.max(12, y1 - y0);
+        deptCenter = [(x0 + x1) / 2, (y0 + y1) / 2];
+        // Ocupa ~62% del lienzo dejando aire para el HUD superior y leyenda inferior
+        deptK = Math.max(1.8, Math.min(5.6, 0.62 / Math.max(dx / width, dy / height)));
+      }
+
+      // Close-up a nivel MUNICIPAL exacto (encuadrando la cartografía del municipio cuando esté disponible)
+      if (state.selectedMunicipality) {
+        const muniItem = state.rumors.find(
+          r => r.deptCode === state.selectedTerritory &&
+               normalizeText(r.municipio) === normalizeText(state.selectedMunicipality)
+        );
+        const muniFeature = findMunicipalityFeature(
+          state.selectedTerritory,
+          state.selectedMunicipality,
+          muniItem?.muniCode,
+          muniItem?.coords
+        );
+
+        let focusPoint = null;
+        if (muniItem && muniItem.coords) {
+          const projected = projection(muniItem.coords);
+          if (projected && !Number.isNaN(projected[0])) {
+            focusPoint = projected;
+          }
+        }
+
+        if (muniFeature) {
+          const [[mx0, my0], [mx1, my1]] = pathGen.bounds(muniFeature);
+          const boundsValid = Number.isFinite(mx0) && Number.isFinite(my0) && Number.isFinite(mx1) && Number.isFinite(my1);
+          if (boundsValid) {
+            const mdx = Math.max(2, mx1 - mx0);
+            const mdy = Math.max(2, my1 - my0);
+            const mCenter = [(mx0 + mx1) / 2, (my0 + my1) / 2];
+            if (!focusPoint) focusPoint = mCenter;
+            // Encuadra el polígono completo del municipio (~46% del lienzo) conservando contexto departamental
+            const fitMuniK = 0.46 / Math.max(mdx / width, mdy / height);
+            const clampedK = Math.max(Math.max(deptK * 1.65, 5.5), Math.min(28, fitMuniK));
+            const tx = width / 2 - clampedK * mCenter[0];
+            const ty = (height * 0.53) - clampedK * mCenter[1];
+            return {
+              tx,
+              ty,
+              k: clampedK,
+              mode: 'municipality',
+              focusPoint,
+              focusItem: muniItem,
+              muniFeature
+            };
+          }
+        }
+
+        if (focusPoint) {
+          const [mx, my] = focusPoint;
+          const muniK = Math.max(deptK * 2.05, 6.4);
+          const clampedK = Math.min(11.5, muniK);
+          const tx = width / 2 - clampedK * mx;
+          const ty = (height * 0.53) - clampedK * my;
+          return {
+            tx,
+            ty,
+            k: clampedK,
+            mode: 'municipality',
+            focusPoint: [mx, my],
+            focusItem: muniItem,
+            muniFeature: null
+          };
+        }
+      }
+
+      // Close-up a nivel DEPARTAMENTAL
+      const tx = width / 2 - deptK * deptCenter[0];
+      const ty = (height * 0.53) - deptK * deptCenter[1];
+      return { tx, ty, k: deptK, mode: 'department', focusPoint: deptCenter, muniFeature: null };
+    }
+
+    /**
+     * Actualiza el HUD flotante de close-up en el mapa (breadcrumbs + saltos a municipios)
+     */
+    function renderCloseupHud() {
+      if (state.selectedTerritory === 'ALL' || state.selectedTerritory === '00') {
+        els.closeupHud.classList.add('hidden');
+        els.closeupHud.innerHTML = '';
+        return;
+      }
+
+      const deptName = DEPT_BY_CODE[state.selectedTerritory]?.name || 'Territorio';
+      const deptMunis = [...new Set(
+        state.rumors
+          .filter(r => r.deptCode === state.selectedTerritory && r.municipio)
+          .map(r => r.municipio)
+      )];
+
+      const breadcrumbHtml = state.selectedMunicipality
+        ? `
+          <div class="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/95 backdrop-blur border border-cc-line shadow-card text-[11px] font-bold text-cc-purpleDeep">
+            <button type="button" data-zoom-dept="${state.selectedTerritory}"
+              class="text-cc-muted hover:text-cc-purpleDark underline-offset-2 hover:underline cursor-pointer">
+              ${deptName}
+            </button>
+            <span class="text-cc-purple/50">›</span>
+            <span class="text-cc-cyanDark inline-flex items-center gap-1">
+              <span>📍</span>${state.selectedMunicipality}
+            </span>
+          </div>
+        `
+        : `
+          <div class="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/95 backdrop-blur border border-cc-line shadow-card text-[11px] font-bold text-cc-purpleDeep">
+            <span class="w-2 h-2 rounded-full bg-cc-purple"></span>
+            <span>Close-up: ${deptName}</span>
+          </div>
+        `;
+
+      const muniChipsHtml = deptMunis.length > 0
+        ? `
+          <div class="pointer-events-auto flex flex-wrap items-center gap-1">
+            ${deptMunis.map(m => {
+              const isActive = normalizeText(state.selectedMunicipality) === normalizeText(m);
+              return `
+                <button type="button" data-zoom-muni="${m}"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border shadow-xs transition cursor-pointer ${
+                    isActive
+                      ? 'bg-cc-cyanDark text-white border-cc-cyanDark'
+                      : 'bg-white/95 hover:bg-cc-cyanSoft text-cc-purpleDeep border-cc-cyan/60'
+                  }">
+                  <span>📍</span>
+                  <span>${isActive ? m : `Acercar a ${m}`}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `
+        : '';
+
+      els.closeupHud.innerHTML = breadcrumbHtml + muniChipsHtml;
+      els.closeupHud.classList.remove('hidden');
+
+      els.closeupHud.querySelectorAll('[data-zoom-dept]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          selectTerritory(btn.dataset.zoomDept, null);
+        });
+      });
+      els.closeupHud.querySelectorAll('[data-zoom-muni]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const targetMuni = btn.dataset.zoomMuni;
+          const isAlready = normalizeText(state.selectedMunicipality) === normalizeText(targetMuni);
+          selectTerritory(state.selectedTerritory, isAlready ? null : targetMuni);
+        });
+      });
+    }
+
+    /**
+     * Actualiza colores, pines, foco municipal y ejecuta la transición suave de close-up.
+     */
+    function updateMapState({ animate = true } = {}) {
+      if (!state.geoLoaded || !mapCtx.ready) return;
+
+      const countsByDept = getCountsByDept();
+      const target = computeTargetZoom();
+      const k = target.k;
+      const isDeptFocused = target.mode === 'department';
+      const isMuniFocused = target.mode === 'municipality';
+
+      // 1. Actualizar estilos de polígonos departamentales con foco estilo Factchequeado
+      mapCtx.deptGroup.selectAll('path')
+        .attr('fill', d => {
+          const code = getFeatureDeptCode(d);
+          return getChoroplethColor(countsByDept[code] || 0);
+        })
+        .attr('class', d => {
+          const code = getFeatureDeptCode(d);
+          const isSelected = state.selectedTerritory === code;
+          const classes = ['dept-path'];
+          if (isSelected) classes.push('is-selected');
+          else if (isMuniFocused) classes.push('is-muni-dimmed');
+          else if (isDeptFocused) classes.push('is-dimmed');
+          return classes.join(' ');
+        })
+        .attr('stroke', d => {
+          const code = getFeatureDeptCode(d);
+          return state.selectedTerritory === code ? '#2A1D4A' : '#FFFFFF';
+        })
+        .attr('stroke-width', d => {
+          const code = getFeatureDeptCode(d);
+          // Contrascalar el grosor del borde para mantener líneas finas al hacer zoom
+          return (state.selectedTerritory === code ? 2.0 : 0.9) / k;
+        });
+
+      // Elevar el departamento seleccionado al frente para que su borde no quede tapado
+      if (state.selectedTerritory !== 'ALL' && state.selectedTerritory !== '00') {
+        mapCtx.deptGroup.selectAll('path')
+          .filter(d => getFeatureDeptCode(d) === state.selectedTerritory)
+          .raise();
+      }
+
+      // 2. Actualizar recuadro de San Andrés (desvanecer durante close-up continental para no estorbar el HUD)
+      if (mapCtx.sanAndresInsetG) {
+        const showInset = target.mode === 'country';
+        mapCtx.sanAndresInsetG
+          .style('opacity', showInset ? 1 : 0)
+          .style('pointer-events', showInset ? 'auto' : 'none');
+
+        mapCtx.sanAndresInsetG.select('.sa-box')
+          .attr('stroke', state.selectedTerritory === '88' ? '#2A1D4A' : '#DCD5EE')
+          .attr('stroke-width', state.selectedTerritory === '88' ? 1.8 : 1);
+
+        mapCtx.sanAndresInsetG.selectAll('.sa-path')
+          .attr('fill', getChoroplethColor(countsByDept['88'] || 0));
+      }
+
+      // 2.5 Cartografía del municipio seleccionado (aparece EXCLUSIVAMENTE durante el close-up municipal)
+      mapCtx.muniGeoLayer.selectAll('*').remove();
+      if (isMuniFocused) {
+        const muniFeature = target.muniFeature;
+        if (muniFeature) {
+          const meta = extractMunicipalityMeta(muniFeature);
+          const muniDisplayName = state.selectedMunicipality || meta.name || 'Municipio';
+          const deptDisplayName = DEPT_BY_CODE[state.selectedTerritory]?.name || '';
+          const daneBadge = target.focusItem?.muniCode || meta.muniCode;
+
+          // Resplandor exterior sutil del perímetro municipal
+          mapCtx.muniGeoLayer.append('path')
+            .datum(muniFeature)
+            .attr('d', mapCtx.pathGen)
+            .attr('fill', 'none')
+            .attr('stroke', '#67D3DE')
+            .attr('stroke-opacity', 0.65)
+            .attr('stroke-width', 5.0 / k)
+            .attr('stroke-linejoin', 'round')
+            .attr('class', 'pointer-events-none');
+
+          // Polígono cartográfico exacto del municipio seleccionado
+          mapCtx.muniGeoLayer.append('path')
+            .datum(muniFeature)
+            .attr('d', mapCtx.pathGen)
+            .attr('class', 'muni-boundary-path')
+            .attr('fill', '#67D3DE')
+            .attr('fill-opacity', 0.44)
+            .attr('stroke', '#2A1D4A')
+            .attr('stroke-width', 2.0 / k)
+            .attr('stroke-linejoin', 'round')
+            .on('mouseenter', event => {
+              showMapTooltip(event, `
+                <div class="font-bold text-cc-cyan text-[12px]">📍 ${muniDisplayName}</div>
+                <div class="text-white/90 text-[11px] mt-0.5">${deptDisplayName}${daneBadge ? ` · DANE ${daneBadge}` : ''}</div>
+                <div class="text-[10px] text-white/75 mt-1">Cartografía municipal oficial</div>
+              `);
+            })
+            .on('mousemove', moveMapTooltip)
+            .on('mouseleave', hideMapTooltip)
+            .on('click', event => {
+              // Evitar que el clic dentro del polígono municipal salga del close-up
+              event.stopPropagation();
+            });
+        } else if (!state.muniLoaded) {
+          // Si aún está descargando el TopoJSON de municipios, esperar y actualizar
+          loadColombiaMunicipalities();
+        } else {
+          // Respaldo bajo demanda si el municipio no apareció en el catálogo estático
+          fetchMunicipalityBoundaryOnDemand(state.selectedTerritory, state.selectedMunicipality);
+        }
+      }
+
+      // 3. Capa de retícula y etiqueta geográfica cuando hay close-up MUNICIPAL
+      mapCtx.muniFocusLayer.selectAll('*').remove();
+      if (isMuniFocused && target.focusPoint && target.focusItem) {
+        const [fx, fy] = target.focusPoint;
+        const inv = 1 / k;
+        const focusG = mapCtx.muniFocusLayer.append('g')
+          .attr('transform', `translate(${fx}, ${fy}) scale(${inv})`);
+
+        // Halo suave turquesa de precisión municipal
+        focusG.append('circle')
+          .attr('r', 46)
+          .attr('fill', '#67D3DE')
+          .attr('fill-opacity', 0.14)
+          .attr('stroke', '#0F8896')
+          .attr('stroke-opacity', 0.45)
+          .attr('stroke-width', 1.2)
+          .attr('stroke-dasharray', '4 4')
+          .attr('class', 'muni-reticle');
+
+        // Anillo interno nítido
+        focusG.append('circle')
+          .attr('r', 20)
+          .attr('fill', 'none')
+          .attr('stroke', '#2A1D4A')
+          .attr('stroke-opacity', 0.25)
+          .attr('stroke-width', 1);
+
+        // Coordenadas discretas debajo del pin en el close-up
+        const coordText = formatCoordsLabel(target.focusItem.coords);
+        if (coordText) {
+          focusG.append('rect')
+            .attr('x', -54)
+            .attr('y', 24)
+            .attr('width', 108)
+            .attr('height', 18)
+            .attr('rx', 9)
+            .attr('fill', '#2A1D4A')
+            .attr('fill-opacity', 0.88);
+
+          focusG.append('text')
+            .attr('x', 0)
+            .attr('y', 36)
+            .attr('text-anchor', 'middle')
+            .attr('font-size', '9.5px')
+            .attr('font-weight', '700')
+            .attr('fill', '#E6F8FA')
+            .text(coordText);
+        }
+      }
+
+      // 4. Redibujar pines con contra-escala limpia para que mantengan tamaño visual óptimo en cualquier zoom
+      mapCtx.pinsGroup.selectAll('*').remove();
+
+      const activeMarkers = state.rumors.filter(item => {
+        if (!item.coords) return false;
+        if (state.selectedVerdict !== 'ALL' && item.calificacion !== state.selectedVerdict) return false;
+        const q = normalizeText(state.searchQuery);
+        if (q) {
+          const haystack = normalizeText(`${item.titulo} ${item.resumen} ${item.autor} ${item.departamento} ${item.municipio || ''}`);
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const markerInvScale = 1 / k;
+
+      activeMarkers.forEach(item => {
+        const projected = mapCtx.projection(item.coords);
+        if (!projected || Number.isNaN(projected[0]) || Number.isNaN(projected[1])) return;
+        const [x, y] = projected;
+        const isExactMuni = item.precision === 'municipio';
+        const isTargetMuni = isMuniFocused &&
+          item.deptCode === state.selectedTerritory &&
+          normalizeText(item.municipio) === normalizeText(state.selectedMunicipality);
+        const isSameDept = state.selectedTerritory === 'ALL' || state.selectedTerritory === item.deptCode;
+
+        let opacity = 1;
+        if (isMuniFocused) {
+          opacity = isTargetMuni ? 1 : (isSameDept ? 0.35 : 0.14);
+        } else if (isDeptFocused) {
+          opacity = isSameDept ? 1 : 0.22;
+        }
+
+        const g = mapCtx.pinsGroup.append('g')
+          .attr('transform', `translate(${x}, ${y}) scale(${markerInvScale})`)
+          .attr('opacity', opacity)
+          .style('cursor', 'pointer')
+          .on('mouseenter', event => {
+            const verdict = VERDICT_META[item.calificacion] || VERDICT_META['Explicador'];
+            const actionHint = isExactMuni
+              ? (isTargetMuni ? 'Clic para abrir detalle completo' : 'Clic para close-up en el municipio')
+              : 'Clic para close-up en el departamento';
+            showMapTooltip(event, `
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${verdict.dot}"></span>
+                <span class="font-bold text-[11px] uppercase tracking-wide text-cc-cyan">${item.ubicacionLabel}</span>
+              </div>
+              <div class="font-semibold leading-snug text-white">${item.titulo}</div>
+              <div class="text-[10px] text-white/75 mt-1">${isExactMuni ? '📍 Ubicación municipal exacta' : '🗺️ Alcance departamental'} · ${actionHint}</div>
+            `);
+          })
+          .on('mousemove', moveMapTooltip)
+          .on('mouseleave', hideMapTooltip)
+          .on('click', event => {
+            event.stopPropagation();
+            if (isExactMuni) {
+              // Primer clic: close-up en el municipio; si ya está enfocado, abre el modal de lectura
+              if (isTargetMuni) {
+                openDetailModal(item.id);
+              } else {
+                selectTerritory(item.deptCode, item.municipio);
+              }
+            } else {
+              if (state.selectedTerritory === item.deptCode && !state.selectedMunicipality) {
+                openDetailModal(item.id);
+              } else {
+                selectTerritory(item.deptCode, null);
+              }
+            }
+          });
+
+        if (isExactMuni) {
+          // Onda sutil cian para resaltar precisión municipal
+          g.append('circle')
+            .attr('r', isTargetMuni ? 7.5 : 5.2)
+            .attr('fill', '#67D3DE')
+            .attr('class', 'pin-pulse');
+
+          g.append('circle')
+            .attr('r', isTargetMuni ? 7.2 : 5.4)
+            .attr('fill', isTargetMuni ? '#2A1D4A' : '#0F8896')
+            .attr('stroke', isTargetMuni ? '#67D3DE' : '#FFFFFF')
+            .attr('stroke-width', isTargetMuni ? 2.6 : 2);
+
+          // Etiqueta del municipio (más prominente durante el close-up)
+          if (mapCtx.width > 300 || isDeptFocused || isMuniFocused) {
+            const yShift = isTargetMuni ? -12 : (item.municipio === 'Medellín' ? -7 : 4);
+            const xShift = isTargetMuni ? 0 : 8;
+            g.append('text')
+              .attr('x', xShift)
+              .attr('y', yShift)
+              .attr('text-anchor', isTargetMuni ? 'middle' : 'start')
+              .attr('font-size', isTargetMuni ? '12.5px' : '9.5px')
+              .attr('font-weight', '800')
+              .attr('fill', '#2A1D4A')
+              .attr('stroke', '#FFFFFF')
+              .attr('stroke-width', 3.4)
+              .attr('paint-order', 'stroke')
+              .text(item.municipio);
+          }
+        } else {
+          // Marcador anillado para piezas de alcance departamental
+          g.append('circle')
+            .attr('r', isDeptFocused && isSameDept ? 5.6 : 4.4)
+            .attr('fill', '#FFFFFF')
+            .attr('stroke', '#694BB3')
+            .attr('stroke-width', 2.2);
+
+          if (isDeptFocused && isSameDept) {
+            g.append('text')
+              .attr('x', 8)
+              .attr('y', 3.5)
+              .attr('font-size', '9.5px')
+              .attr('font-weight', '700')
+              .attr('fill', '#694BB3')
+              .attr('stroke', '#FFFFFF')
+              .attr('stroke-width', 3)
+              .attr('paint-order', 'stroke')
+              .text('Nivel dptal.');
+          }
+        }
+      });
+
+      // 5. Ejecutar animación suave de close-up en la cámara SVG
+      const targetStr = `translate(${target.tx.toFixed(2)}, ${target.ty.toFixed(2)}) scale(${target.k.toFixed(4)})`;
+      mapCtx.currentTransform = target;
+
+      if (animate) {
+        mapCtx.viewportG
+          .interrupt()
+          .transition()
+          .duration(680)
+          .ease(d3.easeCubicInOut)
+          .attr('transform', targetStr);
+      } else {
+        mapCtx.viewportG.interrupt().attr('transform', targetStr);
+      }
+
+      renderCloseupHud();
+    }
+
+    function renderMap(opts) {
+      updateMapState(opts);
+    }
+
+    function showMapTooltip(event, html) {
+      els.mapTooltip.innerHTML = html;
+      els.mapTooltip.classList.remove('opacity-0');
+      els.mapTooltip.classList.add('opacity-100');
+      moveMapTooltip(event);
+    }
+
+    function moveMapTooltip(event) {
+      const bounds = els.mapWrapper.getBoundingClientRect();
+      const relX = event.clientX - bounds.left;
+      const relY = event.clientY - bounds.top;
+      const tipW = els.mapTooltip.offsetWidth || 200;
+      const tipH = els.mapTooltip.offsetHeight || 70;
+      const left = relX + tipW + 18 > bounds.width ? Math.max(8, relX - tipW - 12) : relX + 14;
+      const top = relY + tipH + 16 > bounds.height ? Math.max(8, relY - tipH - 12) : Math.max(8, relY - 12);
+      els.mapTooltip.style.left = `${left}px`;
+      els.mapTooltip.style.top = `${top}px`;
+    }
+
+    function hideMapTooltip() {
+      els.mapTooltip.classList.add('opacity-0');
+      els.mapTooltip.classList.remove('opacity-100');
+    }
+
+    /* =========================================================================
+       RENDERIZADO DE CONTROLES, KPIS Y LISTADO DE TARJETAS
+    ========================================================================= */
+    function populateTerritorySelects() {
+      const totalByCode = {};
+      state.rumors.forEach(r => {
+        totalByCode[r.deptCode] = (totalByCode[r.deptCode] || 0) + 1;
+      });
+
+      const nationalCount = totalByCode['00'] || 0;
+      const sortedDepts = [...COLOMBIA_DEPARTMENTS].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+      // Construir lista de municipios exactos registrados para acceso directo desde el selector
+      const muniEntries = [];
+      const seenMuni = new Set();
+      state.rumors.forEach(r => {
+        if (r.municipio && r.deptCode !== '00') {
+          const key = `${r.deptCode}::${r.municipio}`;
+          if (!seenMuni.has(key)) {
+            seenMuni.add(key);
+            muniEntries.push({
+              code: r.deptCode,
+              municipio: r.municipio,
+              deptName: DEPT_BY_CODE[r.deptCode]?.name || r.departamento
+            });
+          }
+        }
+      });
+      muniEntries.sort((a, b) => a.municipio.localeCompare(b.municipio, 'es'));
+
+      // Dropdown principal del mapa (País, Nacional, Municipios exactos, Departamentos)
+      const optionsHtml = [
+        `<option value="ALL">🇨🇴 Todo el país (${state.rumors.length})</option>`,
+        `<option value="00">🌐 Alcance nacional (${nationalCount})</option>`,
+        `<optgroup label="Close-up por municipio exacto">`,
+        ...muniEntries.map(m =>
+          `<option value="MUNI::${m.code}::${m.municipio}">📍 ${m.municipio} (${m.deptName})</option>`
+        ),
+        `</optgroup>`,
+        `<optgroup label="Departamentos con verificaciones">`,
+        ...sortedDepts
+          .filter(d => totalByCode[d.code])
+          .map(d => `<option value="${d.code}">🗺️ ${d.name} (${totalByCode[d.code]})</option>`),
+        `</optgroup>`,
+        `<optgroup label="Otros departamentos (0)">`,
+        ...sortedDepts
+          .filter(d => !totalByCode[d.code])
+          .map(d => `<option value="${d.code}">${d.name} (0)</option>`),
+        `</optgroup>`
+      ].join('');
+
+      els.territorySelect.innerHTML = optionsHtml;
+      els.territorySelect.value = state.selectedMunicipality
+        ? `MUNI::${state.selectedTerritory}::${state.selectedMunicipality}`
+        : state.selectedTerritory;
+
+      // Dropdown del formulario "Enviar rumor"
+      els.formDept.innerHTML = [
+        `<option value="00">Alcance nacional (todo el país)</option>`,
+        ...sortedDepts.map(d => `<option value="${d.code}">${d.name}</option>`)
+      ].join('');
+
+      // Dropdown del modal de embebido
+      els.embedScopeSelect.innerHTML = [
+        `<option value="ALL">Mapa completo · Todo el país</option>`,
+        `<option value="00">Solo rumores de alcance nacional</option>`,
+        ...sortedDepts
+          .filter(d => totalByCode[d.code])
+          .map(d => `<option value="${d.code}">Solo ${d.name} (${totalByCode[d.code]})</option>`)
+      ].join('');
+    }
+
+    function renderVerdictChips() {
+      const baseItems = getFilteredRumors({ ignoreVerdict: true });
+      const counts = { ALL: baseItems.length };
+      baseItems.forEach(item => {
+        counts[item.calificacion] = (counts[item.calificacion] || 0) + 1;
+      });
+
+      const order = ['ALL', 'Falso', 'Cuestionable', 'Chequeo Múltiple', 'Explicador', 'Buscando pistas'];
+
+      els.verdictFilters.innerHTML = order
+        .filter(key => key === 'ALL' || state.rumors.some(r => r.calificacion === key))
+        .map(key => {
+          const isActive = state.selectedVerdict === key;
+          const count = counts[key] || 0;
+
+          if (key === 'ALL') {
+            return `
+              <button type="button" data-verdict="ALL"
+                class="verdict-chip inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-cc-purpleDeep text-white border-cc-purpleDeep shadow-xs'
+                    : 'bg-cc-paper hover:bg-cc-purpleSoft text-cc-ink border-cc-line'
+                }">
+                <span>Todos</span>
+                <span class="px-1.5 py-0.2 rounded-md text-[10px] ${isActive ? 'bg-white/20 text-white' : 'bg-white text-cc-muted'}">${count}</span>
+              </button>
+            `;
+          }
+
+          const meta = VERDICT_META[key] || VERDICT_META['Explicador'];
+          return `
+            <button type="button" data-verdict="${key}"
+              class="verdict-chip inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
+                isActive
+                  ? meta.pillActive + ' shadow-xs'
+                  : `${meta.bg} ${meta.text} ${meta.border} hover:brightness-95`
+              }">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${isActive ? '#FFFFFF' : meta.dot}"></span>
+              <span>${meta.label}</span>
+              <span class="px-1.5 py-0.2 rounded-md text-[10px] ${isActive ? 'bg-white/20 text-white' : 'bg-white/80'}">${count}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      // Conectar eventos a los chips
+      els.verdictFilters.querySelectorAll('.verdict-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedVerdict = btn.dataset.verdict;
+          renderAll();
+        });
+      });
+    }
+
+    function renderKPIs() {
+      const uniqueDepts = new Set(state.rumors.filter(r => r.deptCode !== '00').map(r => r.deptCode));
+      const uniqueMunis = new Set(state.rumors.filter(r => r.municipio).map(r => `${r.deptCode}-${r.municipio}`));
+      const nationalCount = state.rumors.filter(r => r.deptCode === '00').length;
+
+      els.kpiTotal.textContent = state.rumors.length;
+      els.kpiDepts.textContent = uniqueDepts.size;
+      els.kpiMunis.textContent = uniqueMunis.size;
+      els.nationalCountBadge.textContent = nationalCount;
+
+      // Estilo activo para el botón de Alcance Nacional
+      if (state.selectedTerritory === '00') {
+        els.nationalPillBtn.classList.add('ring-2', 'ring-cc-cyanDark', 'bg-cc-cyanSoft');
+      } else {
+        els.nationalPillBtn.classList.remove('ring-2', 'ring-cc-cyanDark', 'bg-cc-cyanSoft');
+      }
+    }
+
+    function renderRumorsFeed() {
+      const items = getFilteredRumors();
+
+      // Encabezado territorial dinámico (incluye close-up municipal)
+      let heading = 'Todo el país';
+      let scopeHint = '';
+      if (state.selectedTerritory === '00') {
+        heading = 'Alcance nacional';
+        scopeHint = 'Debate electoral transversal';
+      } else if (state.selectedMunicipality && state.selectedTerritory !== 'ALL') {
+        const deptName = DEPT_BY_CODE[state.selectedTerritory]?.name || '';
+        heading = `${state.selectedMunicipality}, ${deptName}`;
+        scopeHint = '📍 Close-up municipal';
+      } else if (state.selectedTerritory !== 'ALL') {
+        heading = DEPT_BY_CODE[state.selectedTerritory]?.name || 'Territorio';
+        scopeHint = '🗺️ Close-up departamental';
+      }
+      els.feedHeading.textContent = heading;
+      els.feedCounter.textContent = `${items.length} ${items.length === 1 ? 'pieza' : 'piezas'}`;
+      if (els.feedScopeHint) {
+        els.feedScopeHint.textContent = scopeHint;
+      }
+
+      const hasAnyFilter = state.selectedTerritory !== 'ALL' || !!state.selectedMunicipality || state.selectedVerdict !== 'ALL' || state.searchQuery.trim() !== '';
+      els.clearAllFiltersBtn.classList.toggle('hidden', !hasAnyFilter);
+      els.mapResetBtn.classList.toggle('hidden', state.selectedTerritory === 'ALL' && !state.selectedMunicipality);
+
+      if (items.length === 0) {
+        els.rumorsList.innerHTML = '';
+        els.emptyState.classList.remove('hidden');
+        return;
+      }
+
+      els.emptyState.classList.add('hidden');
+
+      els.rumorsList.innerHTML = items.map(item => {
+        const meta = VERDICT_META[item.calificacion] || VERDICT_META['Explicador'];
+        const precisionIcon = item.precision === 'municipio'
+          ? '<span class="text-cc-cyanDark">📍</span>'
+          : item.precision === 'departamento'
+            ? '<span class="text-cc-purpleDark">🗺️</span>'
+            : '<span>🇨🇴</span>';
+
+        const fallbackImg = `https://placehold.co/480x300/2A1D4A/67D3DE?text=Colombiacheck+%C2%B7+RedCheq`;
+
+        return `
+          <article data-id="${item.id}"
+            class="rumor-card group bg-white rounded-2xl border border-cc-line hover:border-cc-purple/50 shadow-card hover:shadow-cardHover transition-all duration-200 overflow-hidden cursor-pointer">
+            <div class="flex flex-col sm:flex-row">
+              <!-- Miniatura editorial compacta -->
+              <div class="sm:w-36 lg:w-40 shrink-0 relative bg-cc-purpleDeep/10 overflow-hidden aspect-[16/8.5] sm:aspect-auto">
+                <img src="${item.image}" alt="${item.titulo.replace(/"/g, '&quot;')}"
+                  loading="lazy"
+                  onerror="this.onerror=null;this.src='${fallbackImg}';"
+                  class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                <div class="absolute top-2 left-2">
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border shadow-xs ${meta.bg} ${meta.text} ${meta.border}">
+                    <span class="w-1.5 h-1.5 rounded-full" style="background:${meta.dot}"></span>
+                    ${meta.label}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Contenido de la tarjeta -->
+              <div class="flex-1 p-3 sm:p-3.5 flex flex-col justify-between gap-1.5 min-w-0">
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold text-cc-muted mb-1">
+                    <button type="button"
+                      data-focus-dept="${item.deptCode}"
+                      data-focus-muni="${item.municipio || ''}"
+                      title="Hacer close-up en el mapa"
+                      class="card-geo-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cc-paper hover:bg-cc-cyanSoft border border-cc-line hover:border-cc-cyan text-cc-ink font-bold transition cursor-pointer">
+                      ${precisionIcon} ${item.ubicacionLabel}
+                    </button>
+                    <span>·</span>
+                    <time>${item.fecha}</time>
+                  </div>
+
+                  <h3 class="font-display text-base sm:text-[17px] leading-snug font-bold text-cc-purpleDeep group-hover:text-cc-purpleDark transition-colors">
+                    ${item.titulo}
+                  </h3>
+
+                  <p class="mt-1 text-xs text-cc-muted leading-relaxed line-clamp-2">
+                    ${item.resumen}
+                  </p>
+                </div>
+
+                <div class="pt-1.5 border-t border-cc-line/70 flex items-center justify-between gap-2 text-[10px] sm:text-[11px]">
+                  <span class="text-cc-muted font-medium truncate max-w-[70%]">${item.autor}</span>
+                  <span class="inline-flex items-center gap-1 font-bold text-cc-cyanDark group-hover:text-cc-purpleDark shrink-0">
+                    Ver detalle
+                    <svg class="w-3 h-3 transition-transform group-hover:translate-x-0.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                    </svg>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      // Evento clic en el botón geográfico de cada tarjeta: close-up directo en el mapa
+      els.rumorsList.querySelectorAll('.card-geo-btn').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const dCode = btn.dataset.focusDept;
+          const mName = btn.dataset.focusMuni || null;
+          selectTerritory(dCode, mName);
+        });
+      });
+
+      // Evento clic en cada tarjeta para abrir el modal de lectura
+      els.rumorsList.querySelectorAll('.rumor-card').forEach(card => {
+        card.addEventListener('click', () => openDetailModal(card.dataset.id));
+      });
+    }
+
+    function renderAll({ animateMap = true } = {}) {
+      populateTerritorySelects();
+      renderKPIs();
+      renderVerdictChips();
+      renderRumorsFeed();
+      updateMapState({ animate: animateMap });
+    }
+
+    function selectTerritory(code, municipality = null) {
+      state.selectedTerritory = code;
+      state.selectedMunicipality = (code === 'ALL' || code === '00') ? null : (municipality || null);
+      if (els.feedScrollContainer) {
+        els.feedScrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      renderAll({ animateMap: true });
+    }
+
+    /* =========================================================================
+       MODALES: DETALLE DE RUMOR, ENVÍO CIUDADANO Y EMBEBIDO
+    ========================================================================= */
+    function openDetailModal(id) {
+      const item = state.rumors.find(r => r.id === id);
+      if (!item) return;
+
+      const meta = VERDICT_META[item.calificacion] || VERDICT_META['Explicador'];
+      const fallbackImg = `https://placehold.co/800x420/2A1D4A/67D3DE?text=Colombiacheck+%C2%B7+RedCheq`;
+      const isPendingCitizen = item.calificacion === 'Buscando pistas';
+
+      els.detailContent.innerHTML = `
+        <div class="relative aspect-[16/8.2] bg-cc-purpleDeep overflow-hidden">
+          <img src="${item.image}" alt="${item.titulo.replace(/"/g, '&quot;')}"
+            onerror="this.onerror=null;this.src='${fallbackImg}';"
+            class="w-full h-full object-cover" />
+          <div class="absolute inset-0 bg-gradient-to-t from-cc-purpleDeep/85 via-transparent to-transparent"></div>
+          <div class="absolute bottom-3.5 left-5 right-5 flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border shadow-sm ${meta.bg} ${meta.text} ${meta.border}">
+              <span class="w-2 h-2 rounded-full" style="background:${meta.dot}"></span>
+              ${meta.label}
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-cc-purpleDeep text-xs font-bold">
+              ${item.precision === 'municipio' ? '📍' : item.precision === 'departamento' ? '🗺️' : '🇨🇴'} ${item.ubicacionLabel}
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-cc-purpleDeep/80 text-white text-xs font-semibold backdrop-blur-xs">
+              ${item.fecha}
+            </span>
+          </div>
+        </div>
+
+        <div class="p-5 sm:p-6">
+          <h3 id="detailTitle" class="font-display text-2xl sm:text-[26px] leading-tight font-bold text-cc-purpleDeep">
+            ${item.titulo}
+          </h3>
+
+          <p class="mt-3 text-sm sm:text-base text-cc-ink/85 leading-relaxed">
+            ${item.resumen}
+          </p>
+
+          <div class="mt-4 p-3.5 rounded-2xl bg-cc-paper border border-cc-line text-xs text-cc-muted space-y-1.5">
+            <div><strong class="text-cc-ink">Crédito editorial:</strong> ${item.autor}</div>
+            <div><strong class="text-cc-ink">Ubicación registrada:</strong> ${item.ubicacionNota}</div>
+          </div>
+
+          <div class="mt-5 flex flex-wrap items-center justify-between gap-2.5">
+            <button type="button" id="shareWaCopyBtn"
+              class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-cc-line bg-white hover:bg-cc-purpleSoft text-cc-purpleDeep text-xs sm:text-sm font-bold transition cursor-pointer">
+              <svg class="w-4 h-4 text-cc-cyanDark" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2"/>
+              </svg>
+              Copiar texto para WhatsApp
+            </button>
+
+            ${isPendingCitizen ? `
+              <span class="px-4 py-2.5 rounded-xl bg-cc-paper border border-cc-line text-xs font-bold text-cc-muted">
+                Reporte ciudadano en verificación
+              </span>
+            ` : `
+              <a href="${item.url}" target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-cc-purpleDeep hover:bg-cc-purpleDark text-white text-xs sm:text-sm font-bold shadow-sm transition">
+                <span>Leer completo en Colombiacheck</span>
+                <svg class="w-4 h-4 text-cc-cyan" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+                </svg>
+              </a>
+            `}
+          </div>
+        </div>
+      `;
+
+      document.getElementById('shareWaCopyBtn').addEventListener('click', () => {
+        const waText = `🔎 [${item.calificacion.toUpperCase()} · ${item.ubicacionLabel}] ${item.titulo}\n\n${item.resumen}\n\nVerificación de Colombiacheck / RedCheq: ${item.url}`;
+        copyTextFallback(waText, 'Resumen copiado listo para pegar en WhatsApp.');
+      });
+
+      els.detailModal.classList.remove('hidden');
+      document.body.classList.add('overflow-hidden');
+    }
+
+    function closeModal(modalEl) {
+      modalEl.classList.add('hidden');
+      document.body.classList.remove('overflow-hidden');
+    }
+
+    function updateEmbedCode() {
+      const scope = els.embedScopeSelect.value;
+      const baseUrl = 'https://colombiacheck.com/mapa-rumores-2026/';
+      const query = scope === 'ALL' ? '' : `?dpto=${scope}`;
+      els.embedCodeBox.value =
+`<iframe
+  src="${baseUrl}${query}"
+  title="Mapa de Rumores Electorales 2026 - Colombiacheck y RedCheq"
+  width="100%"
+  height="760"
+  style="border:0;border-radius:16px;overflow:hidden;"
+  loading="lazy">
+</iframe>`;
+    }
+
+    /* =========================================================================
+       EVENTOS DE INTERFAZ Y PARÁMETROS URL (para modo embebido)
+    ========================================================================= */
+    function bindEvents() {
+      els.territorySelect.addEventListener('change', e => {
+        const val = e.target.value;
+        if (val.startsWith('MUNI::')) {
+          const [, dCode, muniName] = val.split('::');
+          selectTerritory(dCode, muniName);
+        } else {
+          selectTerritory(val, null);
+        }
+      });
+
+      els.mapResetBtn.addEventListener('click', () => selectTerritory('ALL', null));
+      els.nationalPillBtn.addEventListener('click', () => {
+        selectTerritory(state.selectedTerritory === '00' ? 'ALL' : '00', null);
+      });
+
+      // Popover compacto de metodología cartográfica
+      const toggleMethodPopover = forceClose => {
+        const isHidden = els.methodPopover.classList.contains('hidden');
+        const shouldShow = forceClose ? false : isHidden;
+        els.methodPopover.classList.toggle('hidden', !shouldShow);
+        els.methodToggleBtn.setAttribute('aria-expanded', String(shouldShow));
+      };
+      els.methodToggleBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        toggleMethodPopover(false);
+      });
+      els.methodCloseBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        toggleMethodPopover(true);
+      });
+      document.addEventListener('click', e => {
+        if (!els.methodPopover.classList.contains('hidden') &&
+            !els.methodPopover.contains(e.target) &&
+            e.target !== els.methodToggleBtn) {
+          toggleMethodPopover(true);
+        }
+      });
+
+      els.searchInput.addEventListener('input', e => {
+        state.searchQuery = e.target.value;
+        renderVerdictChips();
+        renderRumorsFeed();
+        updateMapState({ animate: false });
+      });
+
+      const resetAll = () => {
+        state.selectedTerritory = 'ALL';
+        state.selectedMunicipality = null;
+        state.selectedVerdict = 'ALL';
+        state.searchQuery = '';
+        els.searchInput.value = '';
+        renderAll({ animateMap: true });
+      };
+      els.clearAllFiltersBtn.addEventListener('click', resetAll);
+      document.getElementById('emptyResetBtn').addEventListener('click', resetAll);
+      document.getElementById('brandHomeBtn').addEventListener('click', e => {
+        e.preventDefault();
+        resetAll();
+      });
+
+      // Modal detalle
+      document.getElementById('closeDetailBtn').addEventListener('click', () => closeModal(els.detailModal));
+      els.detailModal.addEventListener('click', e => {
+        if (e.target === els.detailModal) closeModal(els.detailModal);
+      });
+
+      // Modal enviar rumor
+      const openSubmit = () => {
+        if (state.selectedTerritory !== 'ALL') {
+          els.formDept.value = state.selectedTerritory;
+        }
+        els.submitModal.classList.remove('hidden');
+        document.body.classList.add('overflow-hidden');
+      };
+      document.getElementById('openSubmitBtn').addEventListener('click', openSubmit);
+      document.getElementById('emptyReportBtn').addEventListener('click', openSubmit);
+      document.getElementById('closeSubmitBtn').addEventListener('click', () => closeModal(els.submitModal));
+      document.getElementById('cancelSubmitBtn').addEventListener('click', () => closeModal(els.submitModal));
+      els.submitModal.addEventListener('click', e => {
+        if (e.target === els.submitModal) closeModal(els.submitModal);
+      });
+
+      // Envío de formulario ciudadano
+      document.getElementById('rumorForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const claim = document.getElementById('formClaim').value.trim();
+        const deptCode = els.formDept.value;
+        const muni = document.getElementById('formMuni').value.trim();
+        const link = document.getElementById('formLink').value.trim();
+        const previewLive = document.getElementById('formPreviewLive').checked;
+
+        if (!claim) return;
+
+        if (previewLive) {
+          const deptObj = DEPT_BY_CODE[deptCode];
+          const isNational = deptCode === '00';
+          const matchedMuniFeature = (!isNational && muni) ? findMunicipalityFeature(deptCode, muni) : null;
+          const resolvedCoords = isNational
+            ? null
+            : (matchedMuniFeature ? d3.geoCentroid(matchedMuniFeature) : (deptObj?.coords || null));
+          const newItem = {
+            id: `citizen-${Date.now()}`,
+            url: link.startsWith('http') ? link : 'https://colombiacheck.com',
+            image: 'https://placehold.co/640x360/2A1D4A/67D3DE?text=Buscando+pistas+%C2%B7+Reporte+ciudadano',
+            tipo: 'Reporte ciudadano',
+            calificacion: 'Buscando pistas',
+            fecha: 'Hoy',
+            fechaOrden: '2026-12-18',
+            titulo: claim.length > 110 ? claim.slice(0, 107) + '...' : claim,
+            resumen: `Reporte recibido a través del buzón ciudadano${link ? ` (origen: ${link})` : ''}. Nuestro equipo está contrastando fuentes y evidencia.`,
+            autor: 'Reporte ciudadano · En investigación por RedCheq',
+            deptCode,
+            departamento: isNational ? 'Nacional' : (deptObj?.name || 'Colombia'),
+            municipio: muni || null,
+            precision: isNational ? 'nacional' : (muni ? 'municipio' : 'departamento'),
+            ubicacionLabel: isNational
+              ? 'Todo el país'
+              : (muni ? `${muni}, ${deptObj?.name}` : deptObj?.name),
+            ubicacionNota: 'Ubicación reportada por el ciudadano en esta sesión de demostración.',
+            coords: resolvedCoords
+          };
+          state.rumors.unshift(newItem);
+          state.selectedTerritory = deptCode;
+          state.selectedMunicipality = (!isNational && muni) ? muni : null;
+          state.selectedVerdict = 'ALL';
+          renderAll({ animateMap: true });
+          showToast('¡Rumor recibido! Se añadió con etiqueta “Buscando pistas” en el mapa.');
+        } else {
+          showToast('¡Gracias! Tu rumor fue enviado a la cola de revisión de Colombiacheck.');
+        }
+
+        e.target.reset();
+        closeModal(els.submitModal);
+      });
+
+      // Modal embeber
+      document.getElementById('openEmbedBtn').addEventListener('click', () => {
+        if (state.selectedTerritory !== 'ALL' && els.embedScopeSelect.querySelector(`option[value="${state.selectedTerritory}"]`)) {
+          els.embedScopeSelect.value = state.selectedTerritory;
+        } else {
+          els.embedScopeSelect.value = 'ALL';
+        }
+        updateEmbedCode();
+        els.embedModal.classList.remove('hidden');
+        document.body.classList.add('overflow-hidden');
+      });
+      document.getElementById('closeEmbedBtn').addEventListener('click', () => closeModal(els.embedModal));
+      els.embedModal.addEventListener('click', e => {
+        if (e.target === els.embedModal) closeModal(els.embedModal);
+      });
+      els.embedScopeSelect.addEventListener('change', updateEmbedCode);
+      document.getElementById('copyEmbedBtn').addEventListener('click', () => {
+        copyTextFallback(els.embedCodeBox.value, 'Código <iframe> copiado para tu medio aliado.');
+      });
+
+      // Cerrar cualquier modal o popover con Escape
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          toggleMethodPopover(true);
+          [els.detailModal, els.submitModal, els.embedModal].forEach(m => {
+            if (!m.classList.contains('hidden')) closeModal(m);
+          });
+        }
+      });
+
+      // Redibujar geometría SVG suavemente cuando el contenedor cambie de tamaño
+      let resizeTimer = null;
+      const handleMapResize = () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (state.geoLoaded) {
+            buildMapGeometry();
+            updateMapState({ animate: false });
+          }
+        }, 120);
+      };
+      window.addEventListener('resize', handleMapResize);
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(handleMapResize);
+        ro.observe(els.mapWrapper);
+      }
+    }
+
+    /**
+     * Lee parámetros iniciales de URL (ej. ?dpto=05&muni=Medellin o ?calificacion=Falso)
+     * para que el mapa funcione embebido por región igual que Factchequeado.
+     */
+    function applyUrlParams() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const dpto = params.get('dpto');
+        const muni = params.get('muni');
+        const calif = params.get('calificacion');
+        if (dpto && (dpto === '00' || DEPT_BY_CODE[dpto.padStart(2, '0')])) {
+          state.selectedTerritory = dpto === '00' ? '00' : dpto.padStart(2, '0');
+          if (muni && state.selectedTerritory !== '00') {
+            state.selectedMunicipality = muni;
+          }
+        }
+        if (calif && VERDICT_META[calif]) {
+          state.selectedVerdict = calif;
+        }
+      } catch (err) {
+        // Ignorar si corre en entorno restringido
+      }
+    }
+
+    // Arranque principal
+    window.addEventListener('DOMContentLoaded', () => {
+      applyUrlParams();
+      bindEvents();
+      renderAll();
+      loadColombiaGeoJSON();
+      loadColombiaMunicipalities();
+    });
+  </script>
+</body>
+</html>
